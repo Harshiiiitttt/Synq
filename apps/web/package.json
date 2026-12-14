@@ -4,6 +4,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:demo": "vite --mode demo",
+    "test:e2e": "playwright test",
+    "build:demo": "tsc --noEmit && vite build --mode demo",
     "build": "tsc --noEmit && vite build"
   },
   "dependencies": {
@@ -16,6 +19,7 @@
     "react-dom": "^19.2.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.0",
     "@tailwindcss/vite": "^4.1.0",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",

@@ -716,14 +716,15 @@ class PhoneHost {
       final bytes = await _read(
         r,
         min(4 * 1024 * 1024, entry.size - entry.offset),
+        checksum: checksum,
       );
-      if (bytes.isEmpty || sha256.convert(bytes).toString() != checksum) {
-        throw _Problem(422, 'Chunk checksum verification failed.');
-      }
       final out = await entry.file.open(mode: FileMode.append);
       try {
-        await out.truncate(entry.offset);
-        await out.setPosition(entry.offset);
+        // Append starts at EOF. Only a failed write should leave a partial tail.
+        if (await out.position() != entry.offset) {
+          await out.truncate(entry.offset);
+          await out.setPosition(entry.offset);
+        }
         await out.writeFrom(bytes);
         await out.flush();
       } finally {
@@ -803,16 +804,39 @@ class PhoneHost {
   }
 }
 
-Future<Uint8List> _read(HttpRequest r, int limit) async {
-  final data = BytesBuilder(copy: false);
-  if (r.contentLength > limit) throw _Problem(413, 'Request too large.');
-  await for (final bytes in r.timeout(const Duration(seconds: 30))) {
-    if (data.length + bytes.length > limit) {
+Future<Uint8List> _read(HttpRequest r, int limit, {String? checksum}) async {
+  final length = r.contentLength;
+  if (length > limit) throw _Problem(413, 'Request too large.');
+  final buffer = length >= 0 ? Uint8List(length) : null;
+  final parts = buffer == null ? BytesBuilder(copy: false) : null;
+  var received = 0;
+  // Feed SHA-256 from TLS records as they arrive. This avoids a synchronous
+  // multi-MiB hash on the UI isolate after the last record arrives.
+  final stream = r.timeout(const Duration(seconds: 30)).map((bytes) {
+    final end = received + bytes.length;
+    if (end > (buffer?.length ?? limit)) {
       throw _Problem(413, 'Request too large.');
     }
-    data.add(bytes);
+    if (buffer != null) {
+      buffer.setRange(received, end, bytes);
+    } else {
+      parts!.add(bytes);
+    }
+    received = end;
+    return bytes;
+  });
+  if (checksum == null) {
+    await stream.drain<void>();
+  } else {
+    final digest = await sha256.bind(stream).single;
+    if (received == 0 || digest.toString() != checksum) {
+      throw _Problem(422, 'Chunk checksum verification failed.');
+    }
   }
-  return data.takeBytes();
+  if (length >= 0 && received != length) {
+    throw _Problem(400, 'Interrupted request.');
+  }
+  return buffer ?? parts!.takeBytes();
 }
 
 Future<JsonMap> _json(HttpRequest r) async {

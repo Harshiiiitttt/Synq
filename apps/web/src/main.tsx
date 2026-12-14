@@ -4,6 +4,8 @@ import { ArrowDown, ArrowUp, CheckCircle2, ChevronDown, ChevronRight, CircleHelp
 import { Button } from "./components/ui/button";
 import { DeviceRow, DiscoveredList, Guide, Modal, Settings as SessionSettings } from "./components/session-tools";
 import { Pairing } from "./components/pairing";
+import { ConnectionPanel } from "./components/connection-panel";
+import { Handoff, useHandoff } from "./components/handoff";
 import { Transfers } from "./components/transfers";
 import { useTransferQueue } from "./use-transfer-queue";
 import { useSession } from "./use-session";
@@ -14,7 +16,7 @@ type Panel = keyof typeof panels;
 const pasteModifier = /Macintosh/.test(navigator.userAgent) ? "⌘" : "Ctrl";
 const CurrentDevice = /Android|iPhone|iPad/.test(navigator.userAgent) ? Smartphone : Laptop;
 
-function Flight({ launch }: { launch: number }) {
+function Flight() {
   return <div className="flight" aria-hidden="true">
     <svg viewBox="0 0 480 240" preserveAspectRatio="none">
       <path className="wide-trail" d="M6 256C61 80 236 200 249 83C259 -9 127 41 181 109C223 162 338 148 474 8"
@@ -22,7 +24,7 @@ function Flight({ launch }: { launch: number }) {
       <path className="short-trail" d="M18 258C57 151 306 234 334 135C351 67 138 82 207 143C244 175 411 157 468 6"
         fill="none" stroke="currentColor" strokeWidth="2" strokeDasharray="6 9" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
     </svg>
-    <img className={launch ? "takeoff" : ""} key={launch} src="/plane.svg" width="166" height="130" alt="" draggable={false} />
+    <img src="/plane.svg" width="166" height="130" alt="" draggable={false} />
   </div>;
 }
 
@@ -31,7 +33,6 @@ function App() {
   const [panel, setPanel] = useState<Panel | null>(null);
   const [adaptive, setAdaptive] = useState(true);
   const [dragging, setDragging] = useState(false);
-  const [launch, setLaunch] = useState(0);
   const [pending, setPending] = useState<File[]>([]);
   const invitedFrom = useRef<string[]>([]);
   const input = useRef<HTMLInputElement>(null);
@@ -42,6 +43,8 @@ function App() {
 
   const prompt = useCallback(() => setPanel("prompt"), []);
   const queue = useTransferQueue(prompt);
+  const current = useHandoff(queue.items);
+  const handoff = dragging ? undefined : current;
   useEffect(() => {
     if (count && panel === "prompt") setPanel(pending.length ? "confirm" : null);
     if (panel === "pair" && devices.some(d => !invitedFrom.current.includes(d.id))) setPanel(null);
@@ -86,7 +89,6 @@ function App() {
       return;
     }
     if (!ready()) return;
-    setLaunch(previous => previous + 1);
     queue.enqueue(selected, adaptive);
   }
 
@@ -106,7 +108,6 @@ function App() {
   }, []);
 
   const deviceList = <ul className="device-list">{devices.map(d => <DeviceRow key={d.id} device={d} />)}</ul>;
-  const inviteButton = <Button className="pair-another" variant="outline" onClick={pairAnother}><QrCode /> Pair another device</Button>;
 
   return <>
     <header className="topbar">
@@ -152,35 +153,32 @@ function App() {
       ) : <>
         <div className="content">
           {error && <p className="error" role="alert">{error}</p>}
-          <section className={dragging ? "drop active" : "drop"}
+          <section className={dragging ? "drop active" : handoff ? "drop in-flight" : "drop"}
             onDragOver={e => { e.preventDefault(); setDragging(true); }}
             onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false); }}
             onDrop={e => { e.preventDefault(); setDragging(false); send(Array.from(e.dataTransfer.files)); }}>
-            <Flight launch={launch} />
+            {handoff
+              ? <Handoff key={handoff.id} item={handoff} />
+              : <Flight />}
             <div className="drop-copy">
-              <h1>{dragging ? (count ? "Release to share" : "Release to pair") : <><span className="desktop-copy">Drop files here</span><span className="mobile-copy">Send files</span></>}</h1>
-              <p className="paste-tip">or paste from clipboard <kbd>{pasteModifier}</kbd><kbd>V</kbd></p>
+              {!handoff && <>
+                <h1>{dragging ? (count ? "Release to share" : "Release to pair") : <><span className="desktop-copy">Drop files here</span><span className="mobile-copy">Send files</span></>}</h1>
+                <p className="paste-tip">or paste from clipboard <kbd>{pasteModifier}</kbd><kbd>V</kbd></p>
+              </>}
               <input type="file" multiple ref={input} hidden onChange={e => {
                 send(Array.from(e.target.files ?? []));
                 e.target.value = "";
               }} />
               <div className="choose">
                 <Button variant="primary" disabled={!!error} onClick={() => { if (ready()) input.current?.click(); }}><Plus /> Choose files</Button>
-                <span>Up to 8 GiB per file</span>
+                {!handoff && <span>Up to 8 GiB per file</span>}
               </div>
             </div>
           </section>
           <Transfers files={files} queue={queue} />
         </div>
         <div className="rail">
-          {count ? <aside className="connections">
-            <h2>Connected devices <span>{count}</span></h2>
-            {deviceList}
-            <p>Files are shared with everyone in this session.</p>
-            {inviteButton}
-          </aside> : <aside className="pairing">
-            {error ? <p>Waiting for the host…</p> : <Pairing {...pairing} />}
-          </aside>}
+          <ConnectionPanel devices={devices} count={count} error={error} pairing={pairing} onPair={pairAnother} />
           <section className="session-info" aria-label="Session settings">
             <button onClick={() => setPanel("settings")} title="Change device name">
               <CurrentDevice size={20} />

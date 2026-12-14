@@ -1,0 +1,56 @@
+.rail .connections .device-list .row {
+  padding: 12px 20px 12px 12px;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+.connections .row + .row { margin-top: 8px; }
+
+@media (max-width: 840px) {
+  .rail .connections .device-list { margin: 12px 0 10px; }
+  .rail .connections .device-list .row { padding-block: 9px; background: #f9fbff; }
+}
+
+/* Device rows are keyed by peer ID, so polling never restarts the check. */
+@media (prefers-reduced-motion: no-preference) {
+  .rail .connections .row {
+    animation: peer-enter .44s cubic-bezier(.2,.75,.2,1);
+  }
+  .connections .dot { position: relative; }
+  .connections .dot::before,
+  .connections .dot::after {
+    content: "";
+    position: absolute;
+    scale: 0;
+  }
+  .connections .dot::before {
+    inset: -8px;
+    border-radius: 50%;
+    background: #07875f;
+    animation: peer-confirm 1.65s .08s ease-out;
+  }
+  .connections .dot::after {
+    left: -2px;
+    top: 0;
+    width: 12px;
+    height: 7px;
+    border: solid white;
+    border-width: 0 0 2px 2px;
+    rotate: -45deg;
+    animation: peer-check 1.65s .08s ease-out;
+  }
+}
+
+@keyframes peer-enter {
+  from { opacity: 0; transform: scale(.97); border-color: #90d9c0; }
+}
+@keyframes peer-confirm {
+  0%, 100% { scale: 0; }
+  14% { scale: 1.1; box-shadow: 0 0 0 0 #10b77f30; }
+  25%, 80% { scale: 1; }
+  44% { box-shadow: 0 0 0 9px #10b77f00; }
+}
+@keyframes peer-check {
+  0%, 10%, 92%, 100% { scale: 0; }
+  21%, 80% { scale: 1; }
+}

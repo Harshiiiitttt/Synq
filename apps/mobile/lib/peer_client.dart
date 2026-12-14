@@ -8,7 +8,18 @@ import 'package:crypto/crypto.dart';
 import 'trust_store.dart';
 
 final _rng = Random.secure();
-const _chunkSize = 1024 * 1024; // 1 MiB
+const _mib = 1024 * 1024;
+
+/// Match the web sender's policy and the 4 MiB limit on both hosts.
+int nextUploadChunkBytes(int bytes, Duration elapsed) {
+  if (elapsed < const Duration(milliseconds: 125)) {
+    return min(bytes * 2, 4 * _mib);
+  }
+  if (elapsed > const Duration(milliseconds: 500)) {
+    return max(bytes ~/ 2, _mib ~/ 4);
+  }
+  return bytes;
+}
 
 String _hexId() => List.generate(
   16,
@@ -316,22 +327,27 @@ class PeerClient {
         'name': name,
         'size': size,
         'sha256': digest,
-        'mode': 'fixed',
+        'mode': 'adaptive',
       },
     );
     var offset = (manifestResp.json['offset'] as num?)?.toInt() ?? 0;
+    var chunkSize = _mib;
     final reader = await file.open();
     try {
       await reader.setPosition(offset);
-      while (offset < size) {
+      while (true) {
         if (_closed || cancelled?.call() == true) {
           await _cancelTransfer(transferId);
           throw PeerClientException('Cancelled.');
         }
-        final toRead = min(_chunkSize, size - offset);
+        if (offset >= size) break;
+        final toRead = min(chunkSize, size - offset);
         final chunk = await reader.read(toRead);
-        if (chunk.isEmpty) break;
-        final chunkHash = sha256.convert(chunk).toString();
+        if (chunk.isEmpty) throw PeerClientException('The source file changed.');
+        final chunkHash = chunk.length == size
+            ? digest
+            : sha256.convert(chunk).toString();
+        final timer = Stopwatch()..start();
         final req = await _http.openUrl(
           'PUT',
           Uri.parse('$origin/api/transfers/$transferId/chunk?offset=$offset'),
@@ -346,13 +362,19 @@ class PeerClient {
         req.add(chunk);
         final resp = await req.close().timeout(const Duration(seconds: 60));
         final rawBody = await resp.fold<List<int>>([], (a, b) => a..addAll(b));
+        timer.stop();
         if (resp.statusCode < 200 || resp.statusCode >= 300) {
           throw PeerClientException(
             _extractError(rawBody, 'Chunk upload failed.'),
             statusCode: resp.statusCode,
           );
         }
+        final ack = jsonDecode(utf8.decode(rawBody));
+        if (ack is! Map || ack['offset'] != offset + chunk.length) {
+          throw PeerClientException('The host returned an invalid checkpoint.');
+        }
         offset += chunk.length;
+        chunkSize = nextUploadChunkBytes(chunkSize, timer.elapsed);
         onProgress(offset);
       }
     } finally {

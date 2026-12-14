@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import { ApiError, putChunk, request, type TransferCheckpoint, type UploadStats } from "./api";
-import { adaptChunkSize, FIXED_CHUNK_BYTES } from "./transfer-policy";
+import { adaptChunkSize, FIXED_CHUNK_BYTES, MAX_CHUNK_BYTES } from "./transfer-policy";
 
 type Stage = "queued" | "preparing" | "sending" | "paused" | "cancelling" | "cancel pending" | "cancelled" | "sent";
 export type QueueItem = {
@@ -13,13 +13,28 @@ export type QueueItem = {
 type Source = { file: File; adaptive: boolean; digest?: string; beginning?: Promise<TransferCheckpoint> };
 const transferPath = (id: string) => `/api/transfers/${id}`;
 
+async function digestBytes(data: ArrayBuffer) {
+  // Plain HTTP LAN origins do not always expose Web Crypto.
+  return bytesToHex(crypto.subtle
+    ? new Uint8Array(await crypto.subtle.digest("SHA-256", data))
+    : sha256(new Uint8Array(data)));
+}
+
 async function hashFile(file: File, signal: AbortSignal) {
+  if (file.size <= MAX_CHUNK_BYTES) return digestBytes(await file.arrayBuffer());
   const hash = sha256.create();
   for (let offset = 0; offset < file.size; offset += FIXED_CHUNK_BYTES) {
     signal.throwIfAborted();
     hash.update(new Uint8Array(await file.slice(offset, offset + FIXED_CHUNK_BYTES).arrayBuffer()));
   }
   return bytesToHex(hash.digest());
+}
+
+async function prepareChunk(file: File, offset: number, length: number, fullHash: string, signal: AbortSignal) {
+  const data = await file.slice(offset, offset + length).arrayBuffer();
+  signal.throwIfAborted();
+  const digest = data.byteLength === file.size ? fullHash : await digestBytes(data);
+  return { data, digest };
 }
 
 export function useTransferQueue(onNoRecipient: () => void) {
@@ -58,11 +73,21 @@ export function useTransferQueue(onNoRecipient: () => void) {
           let chunkSize = FIXED_CHUNK_BYTES;
           if (offset > 0) stats = { ...stats, resumes: stats.resumes + 1 };
           update(id, { stage: "sending", loaded: offset, stats, sha256: input.digest });
-          while (offset < size) {
-            const data = await input.file.slice(offset, offset + chunkSize).arrayBuffer();
-            const digest = bytesToHex(sha256(new Uint8Array(data)));
+          let prepared = offset < size ? await prepareChunk(input.file, offset, chunkSize, input.digest, signal) : null;
+          while (prepared) {
+            signal.throwIfAborted();
+            const { data, digest } = prepared;
+            const end = offset + data.byteLength;
             const started = performance.now();
-            const chunk = await putChunk(`${path}/chunk?offset=${offset}`, data, digest, signal);
+            // One bounded read ahead. Only the acknowledged offset can start another PUT.
+            const [write, read] = await Promise.allSettled([
+              putChunk(`${path}/chunk?offset=${offset}`, data, digest, signal),
+              end < size ? prepareChunk(input.file, end, chunkSize, input.digest, signal) : null,
+            ]);
+            if (write.status === "rejected") throw write.reason;
+            signal.throwIfAborted();
+            const chunk = write.value;
+            if (chunk.offset !== end) throw new Error("Unexpected checkpoint");
             const elapsed = Math.max(performance.now() - started, 1);
             const speed = (chunk.offset - offset) * 1000 / elapsed;
             stats = {
@@ -71,6 +96,8 @@ export function useTransferQueue(onNoRecipient: () => void) {
             };
             update(id, { loaded: chunk.offset, speed, stats });
             offset = chunk.offset;
+            if (read.status === "rejected") throw read.reason;
+            prepared = read.value;
             if (input.adaptive) chunkSize = adaptChunkSize(chunkSize, elapsed);
           }
           await request(path + "/complete", "POST", undefined, signal);

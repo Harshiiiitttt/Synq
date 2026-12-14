@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -35,6 +36,7 @@ void main() {
     String? checksum,
     String? range,
     String? origin,
+    bool chunked = false,
     int status = 200,
   }) async {
     final request = await browser.openUrl(
@@ -49,7 +51,11 @@ void main() {
     if (range != null) request.headers.set('Range', range);
     if (body != null) {
       final bytes = body is List<int> ? body : utf8.encode(jsonEncode(body));
-      request.contentLength = bytes.length;
+      if (chunked) {
+        request.headers.chunkedTransferEncoding = true;
+      } else {
+        request.contentLength = bytes.length;
+      }
       request.headers.contentType = body is List<int>
           ? ContentType.binary
           : ContentType.json;
@@ -203,6 +209,51 @@ void main() {
     'sha256': sha256.convert(data).toString(),
     'mode': 'adaptive',
   };
+
+  test(
+    'streaming checksums handle fragmented and chunked request bodies',
+    () async {
+      await pair(host.pin);
+      final first = Uint8List(128 * 1024 + 17);
+      for (var i = 0; i < first.length; i++) {
+        first[i] = i & 255;
+      }
+      final all = Uint8List.fromList([...first, ...data]);
+      await call(
+        'PUT',
+        path,
+        body: {
+          ...manifest,
+          'size': all.length,
+          'sha256': sha256.convert(all).toString(),
+        },
+      );
+      await call(
+        'PUT',
+        '$path/chunk?offset=0',
+        body: first,
+        checksum: sha256.convert(first).toString(),
+      );
+      final tail = '$path/chunk?offset=${first.length}';
+      await call(
+        'PUT',
+        tail,
+        body: [...data, 1],
+        checksum: sha256.convert([...data, 1]).toString(),
+        status: 413,
+      );
+      expect(host.incoming.single['verifiedBytes'], first.length);
+      await call(
+        'PUT',
+        tail,
+        body: data,
+        checksum: sha256.convert(data).toString(),
+        chunked: true,
+      );
+      await call('POST', '$path/complete');
+      expect(await host.fileFor(id).readAsBytes(), all);
+    },
+  );
 
   test(
     'browser resumes from a verified chunk and the phone sees Smart Transfer stats',
