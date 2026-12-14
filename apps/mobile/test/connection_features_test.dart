@@ -9,6 +9,32 @@ import 'package:synq_mobile/trust_store.dart';
 
 void main() {
   test(
+    'a phone room assigns distinct names and consistent sender IDs',
+    () async {
+      final host = await PhoneHost.start(
+        address: InternetAddress.loopbackIPv4,
+        loadAsset: (_) async => [],
+      );
+      addTearDown(host.close);
+      final one = await PeerClient.pairWithQr(host.qrUrl);
+      addTearDown(one.close);
+      host.renewQr();
+      final two = await PeerClient.pairWithQr(host.qrUrl);
+      addTearDown(two.close);
+      expect({host.hostName, one.localName, two.localName}, hasLength(3));
+      expect(two.devices, containsAll([host.hostName, one.localName]));
+      final temp = await Directory.systemTemp.createTemp('synq-room-');
+      addTearDown(() => temp.delete(recursive: true));
+      final source = await File('${temp.path}/test.txt').writeAsString('hello');
+      await one.upload(source, 'test.txt', (_) {});
+      await two.refresh();
+      expect(two.files.single['sender'], one.localName);
+      expect(two.connectedDevices[two.files.single['senderId']], one.localName);
+      expect(two.files.single['senderId'], host.files.single['senderId']);
+    },
+  );
+
+  test(
     'phone-to-phone QR pairing without verification code, file transfer, and trusted reconnect',
     () async {
       final tempDir = await Directory.systemTemp.createTemp('synq-p2p-test-');
@@ -49,14 +75,18 @@ void main() {
       expect(host.devices, ['Second Phone']);
 
       // Upload a file from second phone -> host phone.
-      final sampleFile = File('${tempDir.path}${Platform.pathSeparator}hello.txt');
+      final sampleFile = File(
+        '${tempDir.path}${Platform.pathSeparator}hello.txt',
+      );
       await sampleFile.writeAsString('phone to phone transfer works!');
       await peer.upload(sampleFile, 'hello.txt', (_) {});
       expect(host.files.length, 1);
       expect(host.files.first['name'], 'hello.txt');
 
       // Share a file from host phone -> second phone and download + verify SHA-256.
-      final replyFile = File('${tempDir.path}${Platform.pathSeparator}reply.txt');
+      final replyFile = File(
+        '${tempDir.path}${Platform.pathSeparator}reply.txt',
+      );
       await replyFile.writeAsString('reply from host phone');
       await host.share(replyFile, 'reply.txt', (_) {});
       await peer.refresh();

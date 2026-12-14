@@ -2,6 +2,68 @@ import { expect, test } from "@playwright/test";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 
+test("three devices have separate file sections, including after a rename", async ({ page }) => {
+  const two = { id: "b", name: "Disco Capybara", role: "guest" };
+  const devices = [{ id: "a", name: "Waffle Wizard", role: "guest" }, two];
+  const files = [
+    { id: "1", name: "Beach.jpg", size: 1024000, senderId: "a", sender: devices[0].name },
+    { id: "2", name: "Mix.mp3", size: 6000000, senderId: "b", sender: two.name },
+    { id: "3", name: "Notes.pdf", size: 256000, isOwn: true, sender: "Sleepy Otter" },
+  ];
+  await page.route("**/api/**", route => {
+    const path = new URL(route.request().url()).pathname;
+    const session = { role: "host", name: "Sleepy Otter", connectedDevices: 2, devices };
+    return route.fulfill({json: path === "/api/session" ? session : path === "/api/files" ? files : []});
+  });
+  await page.goto("http://127.0.0.1:4173");
+  const groups = page.locator(".sender-group");
+  await expect(groups).toHaveCount(3);
+  await expect(groups.first()).toContainText("Sent by you");
+  await expect(groups.first().getByRole("link")).toHaveCount(0);
+  await expect(groups.nth(1)).toContainText("Beach.jpg");
+  await expect(groups.nth(2)).toContainText("Mix.mp3");
+  two.name = "Turbo Badger";
+  await expect(groups.nth(2)).toContainText("From Turbo Badger");
+  await expect(groups.nth(2)).toContainText("Mix.mp3");
+  await page.setViewportSize({width: 320, height: 740});
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+  await page.getByRole("button", { name: "Received", exact: true }).click();
+  await expect(groups).toHaveCount(2);
+  await page.getByRole("searchbox").fill("Beach");
+  await expect(groups).toHaveCount(1);
+  await groups.locator("summary").click();
+  await expect(page.getByText("Beach.jpg")).toBeHidden();
+});
+
+test("mobile join accepts a leading zero, handles errors and switches to invite links", async ({ page }) => {
+  const codes = [];
+  await page.setViewportSize({ width: 320, height: 680 });
+  await page.route("**/api/**", route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/pair") {
+      codes.push(route.request().postDataJSON().code);
+      return route.fulfill({ status: 401, json: { detail: "Expired invitation" } });
+    }
+    return route.fulfill({ status: path === "/api/session" ? 401 : 200, json: [] });
+  });
+  await page.goto("http://127.0.0.1:4173");
+  const input = page.getByLabel("6-digit code from the host device");
+  const submit = page.getByRole("button", { name: "Join session" });
+  await expect(input).toBeEditable();
+  await input.fill("012");
+  await expect(submit).toBeDisabled();
+  await input.fill("012 345");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+  await submit.click();
+  await expect(page.getByRole("alert")).toHaveText("Expired invitation");
+  await page.getByRole("button", { name: "Invite link" }).click();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await page.getByLabel("Paste the link").fill("http://127.0.0.1:4173/?pair=sample");
+  await submit.click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  expect(codes).toEqual(["012345", "sample"]);
+});
+
 test("the public demo stays local and saves the same sample after a pause", async ({ page }) => {
   const apiCalls = [];
   page.on("request", request => {

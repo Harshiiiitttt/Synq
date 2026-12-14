@@ -1,5 +1,5 @@
 export type Role = "host" | "guest";
-export type SharedFile = { id: string; name: string; size: number; sha256: string; isOwn?: boolean; sender?: string };
+export type SharedFile = { id: string; name: string; size: number; sha256: string; isOwn?: boolean; sender?: string; senderId?: string };
 export type UploadStats = {
   mode: "fixed" | "adaptive" | null;
   chunks: number;

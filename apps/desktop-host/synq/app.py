@@ -37,6 +37,16 @@ MAX_CHUNK_BYTES = 4 * 1024**2
 TransferMode = Literal["adaptive", "fixed"]
 
 
+LEGACY_NAMES = {"Android phone", "Synq mobile", "Android device", "Windows computer", "iPhone", "iPad", "Mac", "Browser"}
+
+
+def nickname(taken=()):
+    first = ("Disco", "Waffle", "Sneaky", "Cosmic", "Sleepy", "Funky", "Spicy", "Pickle", "Turbo", "Bouncy")
+    last = ("Capybara", "Wizard", "Otter", "Noodle", "Panda", "Muffin", "Penguin", "Badger", "Goose", "Walrus")
+    # A room has at most 32 members.
+    return secrets.choice([f"{a} {b}" for a in first for b in last if f"{a} {b}" not in taken])
+
+
 @dataclass
 class UploadStats:
     mode: TransferMode | None
@@ -132,7 +142,7 @@ class Session:
     directory: Path
     host_key: str = field(default_factory=lambda: secrets.token_urlsafe(32))
     cookie: str = field(default_factory=lambda: f"synq_{secrets.token_hex(8)}")
-    host_name: str = field(default_factory=lambda: os.environ.get("COMPUTERNAME") or os.uname().nodename if hasattr(os, "uname") else "Synq PC")
+    host_name: str = field(default_factory=nickname)
     invite: str = ""
     invite_revision: int = 0
     invite_until: float = 0
@@ -278,9 +288,16 @@ def create_app(session: Session, web: Path | None = None) -> FastAPI:
         now = time.monotonic()
         previous = session.members.pop(current_token, None)
         token = secrets.token_urlsafe(32)
-        default_name = "Host" if role == "host" else f"Device {session.guest_joins}"
         credential = SessionMember(role, now + COOKIE_AGE, now)
-        credential.name = (name or "").strip() or (previous.name if previous else default_name)
+        requested = (name or "").strip()
+        if not requested or requested in LEGACY_NAMES:
+            requested = previous.name if previous else ""
+        if role == "host":
+            credential.name = requested or session.host_name
+            session.host_name = credential.name
+        else:
+            taken = {session.host_name, *(m.name for m in session.members.values())}
+            credential.name = requested or nickname(taken)
         if preferred_device_id and re.fullmatch(r"[A-Za-z0-9_-]{8,64}", preferred_device_id):
             credential.device_id = preferred_device_id
         elif previous is not None:
@@ -379,21 +396,26 @@ def create_app(session: Session, web: Path | None = None) -> FastAPI:
             raise HTTPException(409, "Already signed in as host.")
         if len(session.members) >= 32 and current_token not in session.members:
             raise HTTPException(409, "The session is full.")
+        requested = (body.name or "").strip()
+        if requested in LEGACY_NAMES:
+            requested = ""
         verified = session.trust_store.verify(
             body.deviceId,
             body.trustToken,
-            (body.name or "").strip() or None,
+            requested or None,
         )
         if verified is None:
             raise HTTPException(401, "This device is no longer trusted. Pair again.")
         session.guest_joins += 1
         credential = _create_member(
             "guest",
-            (body.name or "").strip() or verified["name"],
+            requested or verified["name"],
             current_token,
             response,
             preferred_device_id=verified["id"],
         )
+        if credential.name != verified["name"]:
+            session.trust_store.rename(credential.device_id, credential.name)
         return session_status(credential)
 
     @app.get("/api/trusted")
@@ -499,7 +521,8 @@ def create_app(session: Session, web: Path | None = None) -> FastAPI:
     async def list_files(credential: SessionMember = Depends(authenticated_member)):
         names = {member.device_id: member.name for member in session.members.values()}
         return [
-            {**file.metadata(), "isOwn": file.sender_id == credential.device_id, "sender": names.get(file.sender_id)}
+            {**file.metadata(), "isOwn": file.sender_id == credential.device_id,
+             "senderId": file.sender_id, "sender": names.get(file.sender_id)}
             for file in reversed(session.files.values())
         ]
 

@@ -33,7 +33,7 @@ def test_host_device_presence_updates_when_guest_returns(companion):
     assert pair(host, session.host_key).json()["connectedDevices"] == 0
     assert pair(guest, session.invite).status_code == 200
     assert host.get("/api/session").json()["connectedDevices"] == 1
-    assert host.get("/api/session").json()["devices"][0]["name"] == "Device 1"
+    assert host.get("/api/session").json()["devices"][0]["name"] == guest.get("/api/session").json()["name"]
     assert guest.get("/api/session").json()["connectedDevices"] == 1
     session.members[host.cookies[session.cookie]].last_seen -= 21
     assert guest.get("/api/session").json()["connectedDevices"] == 0
@@ -66,6 +66,24 @@ def test_guest_invites_a_second_device_to_the_same_session(companion):
 
     assert host.get("/api/invite").json()["url"] == host_link
     assert first_phone.get("/api/invite").status_code == 404
+
+
+def test_room_distinguishes_two_phones_and_follows_renames(companion):
+    session, host, first = companion
+    me = pair(host, session.host_key).json()
+    one = first.post("/api/pair", headers=POST, json={"code": session.invite, "name": "Android phone"}).json()
+    with TestClient(host.app) as second:
+        host.post("/api/invite", headers=POST)
+        two = second.post("/api/pair", headers=POST, json={"code": session.invite, "name": "Android phone"}).json()
+        names = {me["name"], one["name"], two["name"]}
+        assert len(names) == 3 and "Android phone" not in names
+        for client in (first, second):
+            assert send(client, "same.txt", b"file").status_code == 201
+        before = host.get("/api/files").json()
+        assert len({f["senderId"] for f in before}) == 2
+        first.post("/api/session/name", headers=POST, json={"name": "Custom name"})
+        after = host.get("/api/files").json()
+        assert after[1] == {**before[1], "sender": "Custom name"}
 
 
 def test_invite_clock_and_device_names(companion):
@@ -109,7 +127,8 @@ def test_bidirectional_file_sharing(companion):
         shared = result.json()
         assert receiver.get(f"/api/files/{shared['id']}/stats").status_code == 404
         own = sender.get("/api/files").json()[0]
-        assert own == {**shared, "isOwn": True, "sender": "Host" if sender is host else "Device 1"}
+        identity = receiver.get("/api/session").json()["devices"][0]
+        assert own == {**shared, "isOwn": True, "sender": identity["name"], "senderId": identity["id"]}
         assert receiver.get("/api/files").json()[0] == {**own, "isOwn": False}
         assert sender.get(f"/api/files/{shared['id']}").status_code == 403
         downloaded = receiver.get(f"/api/files/{shared['id']}")

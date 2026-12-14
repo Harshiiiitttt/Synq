@@ -67,8 +67,6 @@ strong { font-weight: 620; }
 .dot.idle { background: #91a1b9; box-shadow: 0 0 0 4px #f1f4f9; }
 .divider { width: 1px; height: 23px; background: var(--line); margin-inline: 6px 10px; }
 .short-status, .mobile-copy { display: none; }
-main.shell { padding-block: var(--space); }
-.card { background: white; border: 1px solid var(--line); border-radius: var(--radius); }
 .workspace {
   display: grid; grid-template-columns: minmax(0, 1fr) clamp(336px, 26vw, 455px);
   min-height: calc(100dvh - var(--bar) - 1px);
@@ -120,7 +118,7 @@ kbd:first-child { margin-left: 10px; }
 .session-info span { flex: 1; min-width: 0; font-size: .8125rem; }
 .session-info strong { display: block; overflow-wrap: anywhere; color: #172136; font-size: .95rem; font-weight: 560; }
 .session-info > div { margin-top: auto; padding-top: 26px; gap: 9px; font-size: .84375rem; color: var(--muted); }
-.pair-content, .renew, .join, .empty-list { display: flex; flex-direction: column; align-items: center; text-align: center; }
+.pair-content, .renew, .empty-list { display: flex; flex-direction: column; align-items: center; text-align: center; }
 .pair-content > p { max-width: 255px; margin-top: 9px; text-wrap: balance; }
 .qr-frame {
   width: 184px; margin-top: 21px; position: relative; border-radius: 18px;
@@ -178,9 +176,29 @@ progress { width: 100%; height: 6px; border-radius: 6px; display: block; overflo
 progress::-webkit-progress-bar { background: #edf2fb; }
 progress::-webkit-progress-value { background: var(--blue); }
 .queue .error { margin-top: 10px; }
-.join { max-width: 460px; margin: 6vh auto 0; padding: 36px; gap: 16px; }
-.join h1 { font-size: 1.875rem; }
-.join button { width: 100%; }
+.sender-group { margin-top: 16px; }
+.sender-group summary {
+  display: flex; align-items: center; gap: 10px; cursor: pointer;
+  background: #f4f7fc; border-radius: 11px; padding: 10px 14px;
+  font-size: .95rem; letter-spacing: -.015em; list-style: none;
+}
+.sender-group summary::-webkit-details-marker { display: none; }
+.sender-group summary:hover { background: #edf3fd; }
+.sender-group summary strong { overflow-wrap: anywhere; }
+.sender-group summary small { font-size: .85rem; font-weight: 480; }
+.sender-group summary > svg { margin-left: auto; color: var(--muted); }
+.sender-group[open] summary > svg { transform: rotate(90deg); }
+.sender-group .direction {
+  display: grid; place-items: center; flex: none; width: 28px; height: 28px;
+  background: #dbf4ed; color: #087657; border-radius: 9px;
+}
+.sender-group .outgoing { background: #dfebff; color: var(--blue); }
+.sender-count { font-size: .78rem; font-weight: 600; color: #536580; background: white; padding: 2px 8px; border-radius: 12px; }
+.sender-group > p { padding: 14px 12px 4px; font-size: .86rem; }
+.sender-group .files { padding-inline: 6px; }
+@media (prefers-reduced-motion: no-preference) {
+  .sender-group summary > svg { transition: transform .2s ease; }
+}
 .text-field { padding: 11px 14px; width: 100%; font-weight: 450; border-radius: 10px; font-size: 1rem; border: 1px solid #cad3e1; }
 .pair-content .text-field { margin-top: 10px; }
 body:has(dialog[open]) { overflow: hidden; }
@@ -280,7 +298,6 @@ dialog::backdrop { background: #0c1c3e59; backdrop-filter: blur(5px); }
   .queue .row .file-icon { display: none; }
   .modal-content { padding: 26px 21px; }
   .close { top: 12px; right: 10px; }
-  .join { margin-top: 4vh; padding: 26px 20px; }
 }
 @media (max-width: 400px) {
   .rail .invite-actions:has(button + button) { grid-column: 1 / -1; max-width: none; }
@@ -363,26 +380,9 @@ dialog::backdrop { background: #0c1c3e59; backdrop-filter: blur(5px); }
   width: 34px;
   min-height: 34px;
 }
-.join-stack {
-  max-width: 460px;
-  margin: 6vh auto 0;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-.join-stack .join {
-  margin: 0;
-  max-width: none;
-}
-.join-nearby {
-  padding: 20px 24px;
-}
 .nearby-box {
   width: 100%;
   margin-top: 14px;
-}
-.join-nearby .nearby-box {
-  margin-top: 0;
 }
 .nearby-header {
   display: flex;
@@ -502,7 +502,6 @@ dialog::backdrop { background: #0c1c3e59; backdrop-filter: blur(5px); }
   .files .sent { font-size: 0; gap: 0; }
   .session-info button { margin-inline: 0; min-height: 44px; padding: 8px 2px; }
   .session-info > div { border-top: 1px solid var(--line); margin-top: 4px; }
-  .join-stack { margin-top: 0; }
 }
 
 @media (max-width: 400px) {

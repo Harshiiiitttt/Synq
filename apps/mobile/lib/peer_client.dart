@@ -35,11 +35,7 @@ class PeerClientException implements Exception {
 }
 
 class ParsedPairingLink {
-  const ParsedPairingLink({
-    required this.origin,
-    this.code,
-    this.fingerprint,
-  });
+  const ParsedPairingLink({required this.origin, this.code, this.fingerprint});
 
   final String origin;
   final String? code;
@@ -103,8 +99,10 @@ class PeerClient {
   final String? hostId;
   final String? fingerprint;
   String hostName;
+  String? localName;
 
   List<String> devices = [];
+  Map<String, String> connectedDevices = {};
   List<Map<String, dynamic>> files = [];
   bool _closed = false;
 
@@ -120,12 +118,6 @@ class PeerClient {
     return client;
   }
 
-  static String defaultDeviceName() {
-    if (Platform.isAndroid) return 'Android phone';
-    if (Platform.isIOS) return 'iPhone';
-    return 'Synq mobile';
-  }
-
   static Future<PeerClient> pairWithQr(
     String qrRaw, {
     TrustStore? trustStore,
@@ -133,7 +125,9 @@ class PeerClient {
   }) async {
     final parsed = ParsedPairingLink.parse(qrRaw);
     if (parsed == null || parsed.code == null) {
-      throw PeerClientException('This QR code is not a valid Synq pairing link.');
+      throw PeerClientException(
+        'This QR code is not a valid Synq pairing link.',
+      );
     }
     return pairWithCode(
       origin: parsed.origin,
@@ -161,7 +155,7 @@ class PeerClient {
         '/api/pair',
         body: {
           'code': code.trim(),
-          'name': deviceName ?? defaultDeviceName(),
+          'name': ?deviceName,
           if (trustStore != null) 'deviceId': trustStore.deviceId,
           'trust': trustStore != null,
         },
@@ -229,7 +223,7 @@ class PeerClient {
         body: {
           'deviceId': trusted.deviceId,
           'trustToken': trusted.trustToken,
-          'name': deviceName ?? defaultDeviceName(),
+          'name': ?deviceName,
         },
       );
       final cookie = response.cookie;
@@ -270,11 +264,17 @@ class PeerClient {
   }
 
   void _applyStatus(Map<String, dynamic> data) {
+    localName = data['name'] as String?;
     if (data['hostName'] is String && (data['hostName'] as String).isNotEmpty) {
       hostName = data['hostName'] as String;
     }
     final rawDevices = data['devices'];
     if (rawDevices is List) {
+      connectedDevices = {
+        for (final item in rawDevices)
+          if (item is Map && item['id'] is String && item['name'] is String)
+            item['id'] as String: item['name'] as String,
+      };
       devices = [
         for (final item in rawDevices)
           if (item is Map && item['name'] is String) item['name'] as String,
@@ -323,12 +323,7 @@ class PeerClient {
       'PUT',
       '/api/transfers/$transferId',
       cookie: _cookie,
-      body: {
-        'name': name,
-        'size': size,
-        'sha256': digest,
-        'mode': 'adaptive',
-      },
+      body: {'name': name, 'size': size, 'sha256': digest, 'mode': 'adaptive'},
     );
     var offset = (manifestResp.json['offset'] as num?)?.toInt() ?? 0;
     var chunkSize = _mib;
@@ -343,7 +338,9 @@ class PeerClient {
         if (offset >= size) break;
         final toRead = min(chunkSize, size - offset);
         final chunk = await reader.read(toRead);
-        if (chunk.isEmpty) throw PeerClientException('The source file changed.');
+        if (chunk.isEmpty) {
+          throw PeerClientException('The source file changed.');
+        }
         final chunkHash = chunk.length == size
             ? digest
             : sha256.convert(chunk).toString();
@@ -402,7 +399,10 @@ class PeerClient {
   }
 
   Future<File> downloadToTemp(String fileId, String fileName) async {
-    final req = await _http.openUrl('GET', Uri.parse('$origin/api/files/$fileId'));
+    final req = await _http.openUrl(
+      'GET',
+      Uri.parse('$origin/api/files/$fileId'),
+    );
     req.headers.set('Cookie', _cookie);
     final resp = await req.close().timeout(const Duration(seconds: 60));
     if (resp.statusCode != 200) {
@@ -427,7 +427,9 @@ class PeerClient {
       final actual = (await sha256.bind(outFile.openRead()).single).toString();
       if (actual != expectedHash) {
         await outFile.delete();
-        throw PeerClientException('Downloaded file failed SHA-256 verification.');
+        throw PeerClientException(
+          'Downloaded file failed SHA-256 verification.',
+        );
       }
     }
     return outFile;
@@ -480,7 +482,9 @@ class PeerClient {
     final setCookie = resp.cookies.isNotEmpty
         ? '${resp.cookies.first.name}=${resp.cookies.first.value}'
         : null;
-    final decoded = raw.isEmpty ? <String, dynamic>{} : jsonDecode(utf8.decode(raw));
+    final decoded = raw.isEmpty
+        ? <String, dynamic>{}
+        : jsonDecode(utf8.decode(raw));
     if (decoded is! Map<String, dynamic>) {
       throw PeerClientException('Unexpected host response.');
     }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { ArrowDown, ArrowUp, CheckCircle2, ChevronDown, ChevronRight, CircleHelp, Gauge, Laptop, Layers, LoaderCircle, LockKeyhole, Plus, QrCode, Settings, Smartphone, Wifi, X } from "lucide-react";
+import { ArrowDown, ArrowUp, CheckCircle2, ChevronDown, ChevronRight, CircleHelp, Gauge, Laptop, Layers, LockKeyhole, Plus, QrCode, Settings, Smartphone, Wifi, X } from "lucide-react";
+import { JoinSession } from "./components/join-session";
 import { Button } from "./components/ui/button";
 import { DeviceRow, DiscoveredList, Guide, Modal, Settings as SessionSettings } from "./components/session-tools";
 import { Pairing } from "./components/pairing";
@@ -110,7 +111,7 @@ function App() {
   const deviceList = <ul className="device-list">{devices.map(d => <DeviceRow key={d.id} device={d} />)}</ul>;
 
   return <>
-    <header className="topbar">
+    <header className={session ? "topbar" : "join-header"}>
       <div className="shell header-shell">
         <img className="brand" src="/synq-logo.svg" width="75" height="24" alt="Synq" />
         <div className="tools">
@@ -123,33 +124,14 @@ function App() {
             </Button>
             <span className="divider" />
           </>}
-          <Button size="icon" variant="ghost" title="How to share" aria-label="How to share" onClick={() => setPanel("help")}><CircleHelp /></Button>
+          <Button size={session ? "icon" : "default"} variant="ghost" title="How to share" aria-label="How to share" onClick={() => setPanel("help")}><CircleHelp />{!session && "How to share"}</Button>
           {session && <Button size="icon" variant="ghost" title="Settings" aria-label="Settings" onClick={() => setPanel("settings")}><Settings /></Button>}
         </div>
       </div>
     </header>
-    <main className={session ? "workspace" : "shell"}>
+    <main className={session ? "workspace" : "join-page"}>
       {!session ? (
-        <div className="join-stack">
-          <form className="card join" onSubmit={e => {
-            e.preventDefault();
-            join(String(new FormData(e.currentTarget).get("invite")));
-          }}>
-            <img src="/plane.svg" width="106" alt="" />
-            <h1>{connecting ? "Connecting…" : "Join a session"}</h1>
-            {connecting ? <LoaderCircle className="spinner" /> : <>
-              <p>Enter the six-digit code shown on the host device, or paste an invitation link.</p>
-              <input className="text-field" name="invite" type="text" aria-label="Pairing code or invitation link" required placeholder="Code or invitation link" autoComplete="off" />
-              <Button variant="primary" type="submit">Join session</Button>
-              {error && <p className="error" role="alert">{error}</p>}
-            </>}
-          </form>
-          {!connecting && discovered.length > 0 && (
-            <div className="card join-nearby">
-              <DiscoveredList devices={discovered} />
-            </div>
-          )}
-        </div>
+        <JoinSession {...{ connecting, join, error, discovered }} />
       ) : <>
         <div className="content">
           {error && <p className="error" role="alert">{error}</p>}
@@ -175,7 +157,7 @@ function App() {
               </div>
             </div>
           </section>
-          <Transfers files={files} queue={queue} />
+          <Transfers files={files} queue={queue} devices={devices} name={name} />
         </div>
         <div className="rail">
           <ConnectionPanel devices={devices} count={count} error={error} pairing={pairing} onPair={pairAnother} />

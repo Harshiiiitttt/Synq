@@ -20,7 +20,50 @@ const _maxBytes = 8 * 1024 * 1024 * 1024;
 const _guestLife = 8 * 60 * 60;
 const _presenceGraceMs = 30000;
 const _phone = 'phone';
-const _phoneName = 'Synq phone';
+const _legacyNames = {
+  'Android phone',
+  'Synq mobile',
+  'Android device',
+  'Windows computer',
+  'iPhone',
+  'iPad',
+  'Mac',
+  'Browser',
+};
+
+String _nickname([Set<String> taken = const {}]) {
+  const first = [
+    'Disco',
+    'Waffle',
+    'Sneaky',
+    'Cosmic',
+    'Sleepy',
+    'Funky',
+    'Spicy',
+    'Pickle',
+    'Turbo',
+    'Bouncy',
+  ];
+  const last = [
+    'Capybara',
+    'Wizard',
+    'Otter',
+    'Noodle',
+    'Panda',
+    'Muffin',
+    'Penguin',
+    'Badger',
+    'Goose',
+    'Walrus',
+  ];
+  final available = [
+    for (final a in first)
+      for (final b in last)
+        if (!taken.contains('$a $b')) '$a $b',
+  ];
+  return available[_random.nextInt(available.length)];
+}
+
 final _digest = RegExp(r'^[a-f0-9]{64}$');
 
 class _Problem implements Exception {
@@ -131,6 +174,7 @@ class PhoneHost {
   final _cookie = 'synq_${_token()}';
   final _clock = Stopwatch()..start();
   final _guests = <String, _Guest>{};
+  final hostName = _nickname();
   final _pending = <String, _Entry>{};
   final _published = <String, _Entry>{};
   final _locks = <String, Completer<void>>{};
@@ -169,16 +213,17 @@ class PhoneHost {
       final base = storageRoot ?? Directory.systemTemp;
       if (!await base.exists()) await base.create(recursive: true);
       final dir = await base.createTemp('synq-');
-      final host = PhoneHost._(
-        server,
-        dir,
-        loadAsset,
-        tls.fingerprint,
-        trustStore,
-        discovery,
-      )
-        ..renewPin()
-        ..renewQr();
+      final host =
+          PhoneHost._(
+              server,
+              dir,
+              loadAsset,
+              tls.fingerprint,
+              trustStore,
+              discovery,
+            )
+            ..renewPin()
+            ..renewQr();
       server.idleTimeout = const Duration(seconds: 30);
       server.listen(host._handle, onError: (Object _) {});
       return host;
@@ -201,9 +246,8 @@ class PhoneHost {
     _attempts = 5;
   }
 
-  String get qrToken => !_closed && _qrToken.isNotEmpty && _now < _qrUntil
-      ? _qrToken
-      : '';
+  String get qrToken =>
+      !_closed && _qrToken.isNotEmpty && _now < _qrUntil ? _qrToken : '';
   String get qrUrl =>
       qrToken.isEmpty ? '' : '$origin/?pair=$qrToken&fp=$fingerprint';
   int get qrRemainingSeconds =>
@@ -231,6 +275,7 @@ class PhoneHost {
         {
           ...entry.metadata,
           'isOwn': false,
+          'senderId': entry.owner,
           'sender': _guests.values
               .where((g) => g.id == entry.owner)
               .firstOrNull
@@ -276,7 +321,7 @@ class PhoneHost {
 
   List<JsonMap> _list(String viewer) {
     final names = {
-      _phone: _phoneName,
+      _phone: hostName,
       for (final guest in _guests.values) guest.id: guest.name,
     };
     return [
@@ -285,6 +330,7 @@ class PhoneHost {
           ...entry.metadata,
           'isOwn': entry.owner == viewer,
           'sender': names[entry.owner],
+          'senderId': entry.owner,
         },
     ];
   }
@@ -467,7 +513,7 @@ class PhoneHost {
     if (path == '/api/info' && method == 'GET') {
       return {
         'hostId': hostId,
-        'hostName': _phoneName,
+        'hostName': hostName,
         'platform': Platform.isAndroid
             ? 'android'
             : Platform.isIOS
@@ -542,7 +588,7 @@ class PhoneHost {
 
   JsonMap _status(_Guest viewer) {
     final peers = [
-      {'id': _phone, 'name': _phoneName, 'role': 'host'},
+      {'id': _phone, 'name': hostName, 'role': 'host'},
       for (final other in _online.where((g) => g != viewer))
         {'id': other.id, 'name': other.name, 'role': 'guest'},
     ];
@@ -550,7 +596,7 @@ class PhoneHost {
       'name': viewer.name,
       'role': 'guest',
       'hostId': hostId,
-      'hostName': _phoneName,
+      'hostName': hostName,
       'devices': peers,
       'resumableUploads': true,
       'requiresConnectedRecipient': true,
@@ -558,10 +604,15 @@ class PhoneHost {
     };
   }
 
+  String _newNickname() =>
+      _nickname({hostName, for (final guest in _guests.values) guest.name});
+
   JsonMap _pair(JsonMap body, String? key, HttpResponse response) {
     final code = body['code'];
     final old = _guests[key];
-    final name = _name(body['name'] ?? old?.name ?? 'Computer');
+    final name = body['name'] == null || _legacyNames.contains(body['name'])
+        ? old?.name ?? _newNickname()
+        : _name(body['name']);
     if (_guests.length >= 32 && old == null) {
       throw _Problem(409, 'Session full.');
     }
@@ -609,7 +660,7 @@ class PhoneHost {
       final trustToken = _trustStore.issueClientToken(guest.id, guest.name);
       result['trust'] = {
         'hostId': hostId,
-        'hostName': _phoneName,
+        'hostName': hostName,
         'deviceId': guest.id,
         'trustToken': trustToken,
       };
@@ -631,7 +682,8 @@ class PhoneHost {
     if (_guests.length >= 32 && old == null) {
       throw _Problem(409, 'Session full.');
     }
-    final requestedName = body['name'] is String
+    final requestedName =
+        body['name'] is String && !_legacyNames.contains(body['name'])
         ? _name(body['name'])
         : null;
     final verified = store.verifyClient(
@@ -644,11 +696,11 @@ class PhoneHost {
     }
     _guests.remove(key);
     final token = _token();
-    final guest = _guests[token] = _Guest(
-      verified.id,
-      requestedName ?? verified.name,
-      _now,
-    );
+    final name =
+        requestedName ??
+        (_legacyNames.contains(verified.name) ? _newNickname() : verified.name);
+    if (name != verified.name) store.renameClient(verified.id, name);
+    final guest = _guests[token] = _Guest(verified.id, name, _now);
     response.cookies.add(
       Cookie(_cookie, token)
         ..secure = true

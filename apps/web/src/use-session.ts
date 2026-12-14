@@ -116,7 +116,7 @@ export function useSession() {
     try {
       let status: Status;
       if (code) {
-        status = await request<Status>("/api/pair", "POST", { code, name: device, trust: true });
+        status = await request<Status>("/api/pair", "POST", { code, trust: true });
         if (status.trust) saveTrustGrant(status.trust);
       } else {
         try {
@@ -131,7 +131,6 @@ export function useSession() {
             status = await request<Status>("/api/pair/trusted", "POST", {
               deviceId: stored.deviceId,
               trustToken: stored.trustToken,
-              name: device,
             });
             setNotice("Reconnected as trusted device");
           } catch (trustErr) {

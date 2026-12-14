@@ -52,6 +52,8 @@ class Dashboard extends StatelessWidget {
     this.renewQr,
     this.isClient = false,
     this.peerTitle,
+    this.localName,
+    this.connectedDevices = const {},
     this.scanQr,
     this.manualConnect,
     this.openTrusted,
@@ -63,6 +65,8 @@ class Dashboard extends StatelessWidget {
   });
 
   final String? address, error, fingerprint, qrUrl, peerTitle;
+  final String? localName;
+  final Map<String, String> connectedDevices;
   final Widget? sending;
   final String pin;
   final int pinRemainingSeconds;
@@ -716,6 +720,31 @@ class Dashboard extends StatelessWidget {
 
   Widget _transfers(BuildContext context) {
     final disableMotion = MediaQuery.disableAnimationsOf(context);
+    final labels = {
+      for (final entry in connectedDevices.entries)
+        'peer:${entry.key}': entry.value,
+    };
+    final groups = <String, List<Map<String, dynamic>>>{
+      'self': [],
+      for (final key in labels.keys) key: [],
+    };
+    for (final file in files) {
+      final id =
+          file['senderId'] ??
+          connectedDevices.entries
+              .where((e) => e.value == file['sender'])
+              .firstOrNull
+              ?.key;
+      final key = file['isOwn'] == true
+          ? 'self'
+          : id == null
+          ? 'legacy:${file['sender']}'
+          : 'peer:$id';
+      groups.putIfAbsent(key, () => []).add(file);
+    }
+    if (connectedDevices.length < 2) {
+      groups.removeWhere((_, group) => group.isEmpty);
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -724,7 +753,10 @@ class Dashboard extends StatelessWidget {
             const Expanded(child: Text('Transfers', style: title)),
             if (files.isNotEmpty)
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 3,
+                ),
                 decoration: BoxDecoration(
                   color: const Color(0xffedf4ff),
                   borderRadius: BorderRadius.circular(999),
@@ -740,6 +772,11 @@ class Dashboard extends StatelessWidget {
               ),
           ],
         ),
+        if (localName != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text('This device · $localName', style: body),
+          ),
         const SizedBox(height: 12),
         AnimatedSwitcher(
           duration: Duration(milliseconds: disableMotion ? 0 : 280),
@@ -755,7 +792,7 @@ class Dashboard extends StatelessWidget {
           ),
           child: sending ?? const SizedBox.shrink(),
         ),
-        if (files.isEmpty && sending == null)
+        if (groups.isEmpty && sending == null)
           _FadeSlideIn(
             offset: const Offset(0, 10),
             child: Container(
@@ -792,104 +829,140 @@ class Dashboard extends StatelessWidget {
             padding: EdgeInsets.only(bottom: 8),
             child: Text('Tap a file for Smart Transfer details.', style: body),
           ),
-        for (final file in files) ...[
-          _FadeSlideIn(
-            key: ValueKey('file-${file['id'] ?? file['name']}'),
-            offset: const Offset(0, 10),
-            duration: const Duration(milliseconds: 240),
-            child: AnimatedContainer(
-              duration: Duration(milliseconds: disableMotion ? 0 : 240),
-              curve: Curves.easeOutCubic,
-              margin: const EdgeInsets.only(bottom: 10),
-              decoration: BoxDecoration(
-                color: file.containsKey('verifiedBytes')
-                    ? const Color(0xfff2f7ff)
-                    : Colors.white,
-                border: Border.all(
-                  color: file.containsKey('verifiedBytes')
-                      ? const Color(0xffc8dcff)
-                      : line,
+        for (final group in groups.entries) ...[
+          Container(
+            decoration: BoxDecoration(
+              color: const Color(0xfff1f5fc),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            margin: const EdgeInsets.symmetric(vertical: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+            child: Row(
+              children: [
+                Icon(
+                  group.key == 'self' ? Icons.north_east : Icons.south_west,
+                  size: 18,
+                  color: group.key == 'self' ? blue : const Color(0xff087458),
                 ),
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: _TapScale(
-                onTap: () => open(file),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 14,
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    group.key == 'self'
+                        ? 'Sent by you'
+                        : 'From ${labels[group.key] ?? group.value.firstOrNull?['sender'] ?? 'another device'}',
+                    style: const TextStyle(
+                      fontSize: 15,
+                      color: ink,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
-                  child: Row(
-                    children: [
-                      FileGlyph(file['name'] as String),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              file['name'] as String,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w600,
-                                color: ink,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            if (file['failed'] == true)
-                              const Text(
-                                'Verification failed',
-                                style: TextStyle(color: Colors.red),
-                              )
-                            else if (file['verifiedBytes'] case final int bytes)
-                              _Incoming(
-                                bytes,
-                                file['size'] as int,
-                                file['waiting'] == true,
-                              )
-                            else
+                ),
+                const SizedBox(width: 8),
+                Text('${group.value.length}', style: body),
+              ],
+            ),
+          ),
+          if (group.value.isEmpty)
+            Text(
+              group.key == 'self'
+                  ? 'No files sent yet'
+                  : 'No files received yet',
+              style: body,
+            ),
+          for (final file in group.value)
+            _FadeSlideIn(
+              key: ValueKey('file-${file['id'] ?? file['name']}'),
+              offset: const Offset(0, 10),
+              duration: const Duration(milliseconds: 240),
+              child: AnimatedContainer(
+                duration: Duration(milliseconds: disableMotion ? 0 : 240),
+                curve: Curves.easeOutCubic,
+                margin: const EdgeInsets.only(bottom: 10),
+                decoration: BoxDecoration(
+                  color: file.containsKey('verifiedBytes')
+                      ? const Color(0xfff2f7ff)
+                      : Colors.white,
+                  border: Border.all(
+                    color: file.containsKey('verifiedBytes')
+                        ? const Color(0xffc8dcff)
+                        : line,
+                  ),
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: _TapScale(
+                  onTap: () => open(file),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 14,
+                    ),
+                    child: Row(
+                      children: [
+                        FileGlyph(file['name'] as String),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
                               Text(
-                                file['isOwn'] == true
-                                    ? 'Sent by you'
-                                    : 'From ${file['sender'] ?? 'another device'}',
-                                style: body,
+                                file['name'] as String,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w600,
+                                  color: ink,
+                                ),
                               ),
-                          ],
+                              const SizedBox(height: 2),
+                              if (file['failed'] == true)
+                                const Text(
+                                  'Verification failed',
+                                  style: TextStyle(color: Colors.red),
+                                )
+                              else if (file['verifiedBytes']
+                                  case final int bytes)
+                                _Incoming(
+                                  bytes,
+                                  file['size'] as int,
+                                  file['waiting'] == true,
+                                )
+                              else if (file['size'] case final int bytes)
+                                Text(fileSize(bytes), style: body),
+                            ],
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 6),
-                      AnimatedSwitcher(
-                        duration: Duration(
-                          milliseconds: disableMotion ? 0 : 220,
+                        const SizedBox(width: 6),
+                        AnimatedSwitcher(
+                          duration: Duration(
+                            milliseconds: disableMotion ? 0 : 220,
+                          ),
+                          child: file.containsKey('verifiedBytes')
+                              ? const Icon(
+                                  Icons.south_west_rounded,
+                                  key: ValueKey('receiving'),
+                                  color: blue,
+                                  size: 20,
+                                )
+                              : file['isOwn'] == true
+                              ? const Icon(
+                                  Icons.check_circle_rounded,
+                                  key: ValueKey('sent'),
+                                  color: Color(0xff087458),
+                                  size: 20,
+                                )
+                              : const Icon(
+                                  Icons.chevron_right,
+                                  key: ValueKey('open'),
+                                  color: muted,
+                                ),
                         ),
-                        child: file.containsKey('verifiedBytes')
-                            ? const Icon(
-                                Icons.south_west_rounded,
-                                key: ValueKey('receiving'),
-                                color: blue,
-                                size: 20,
-                              )
-                            : file['isOwn'] == true
-                            ? const Icon(
-                                Icons.check_circle_rounded,
-                                key: ValueKey('sent'),
-                                color: Color(0xff087458),
-                                size: 20,
-                              )
-                            : const Icon(
-                                Icons.chevron_right,
-                                key: ValueKey('open'),
-                                color: muted,
-                              ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
         ],
         if (files.isNotEmpty)
           const Padding(

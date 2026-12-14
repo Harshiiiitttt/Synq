@@ -264,7 +264,7 @@ class _PhoneSessionState extends State<PhoneSession> {
       }
       discovery?.setAdvertising(
         origin: server.origin,
-        name: Platform.isIOS ? 'iPhone' : 'Android phone',
+        name: server.hostName,
         fingerprint: server.fingerprint,
       );
       setState(() => host = server);
@@ -448,8 +448,10 @@ class _PhoneSessionState extends State<PhoneSession> {
             child: const Text('Cancel'),
           ),
           FilledButton(
-            onPressed: () =>
-                Navigator.pop(ctx, controller.text.replaceAll(RegExp(r'\s+'), '')),
+            onPressed: () => Navigator.pop(
+              ctx,
+              controller.text.replaceAll(RegExp(r'\s+'), ''),
+            ),
             child: const Text('Connect'),
           ),
         ],
@@ -571,9 +573,14 @@ class _PhoneSessionState extends State<PhoneSession> {
                   for (final item in hosts)
                     ListTile(
                       contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.verified_user_outlined, color: blue),
+                      leading: const Icon(
+                        Icons.verified_user_outlined,
+                        color: blue,
+                      ),
                       title: Text(item.hostName),
-                      subtitle: Text(item.origin.replaceFirst(RegExp(r'^https?://'), '')),
+                      subtitle: Text(
+                        item.origin.replaceFirst(RegExp(r'^https?://'), ''),
+                      ),
                       trailing: IconButton(
                         tooltip: 'Remove',
                         icon: const Icon(Icons.delete_outline_rounded),
@@ -596,9 +603,13 @@ class _PhoneSessionState extends State<PhoneSession> {
                                   item,
                                   trustStore: store,
                                 );
-                                if (mounted) await _startClientSession(connected);
+                                if (mounted) {
+                                  await _startClientSession(connected);
+                                }
                               } catch (err) {
-                                if (mounted) setState(() => error = err.toString());
+                                if (mounted) {
+                                  setState(() => error = err.toString());
+                                }
                               } finally {
                                 if (mounted) setState(() => busy = false);
                               }
@@ -738,6 +749,7 @@ class _PhoneSessionState extends State<PhoneSession> {
             clock.reset();
             setState(() => progress = (copied / size).clamp(0, 1).toDouble());
           }
+
           if (server != null) {
             await server.share(
               file,
@@ -876,6 +888,9 @@ class _PhoneSessionState extends State<PhoneSession> {
         renewQr: server == null ? null : () => setState(() => server.renewQr()),
         isClient: peer != null,
         peerTitle: peer?.hostName,
+        localName: server?.hostName ?? peer?.localName,
+        connectedDevices:
+            server?.connectedGuests ?? peer?.connectedDevices ?? const {},
         devices: server?.devices ?? peer?.devices ?? [],
         files: server != null
             ? [...server.incoming, ...server.files]
@@ -889,7 +904,9 @@ class _PhoneSessionState extends State<PhoneSession> {
         manualConnect: manualConnect,
         openTrusted: trustStore == null ? null : openTrusted,
         updateVersion: _update?.version,
-        openUpdate: _update == null ? null : () => _openUpdate(_update!.download),
+        openUpdate: _update == null
+            ? null
+            : () => _openUpdate(_update!.download),
         sending: queue.isEmpty
             ? null
             : SendProgress(
