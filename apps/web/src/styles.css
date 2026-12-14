@@ -414,3 +414,128 @@ dialog::backdrop { background: #0c1c3e59; backdrop-filter: blur(5px); }
 .trusted-list .row {
   padding-block: 10px;
 }
+
+@media (max-width: 840px) {
+  :root {
+    --space: 16px;
+    --gutter: clamp(12px, 4vw, 26px);
+    background: #f5f7fb;
+  }
+  .shell {
+    padding-left: max(var(--gutter), env(safe-area-inset-left));
+    padding-right: max(var(--gutter), env(safe-area-inset-right));
+  }
+  .topbar { padding-top: env(safe-area-inset-top); }
+  .header-shell { gap: 8px; }
+  .brand { width: clamp(68px, 20vw, 92px); }
+  .tools { margin-right: 0; }
+  .tools .ui-button-icon { width: 44px; }
+  .device-toggle { padding-inline: 10px; background: #f0f4fa; border-radius: 99px; }
+  .workspace {
+    gap: 14px;
+    width: 100%;
+    max-width: 640px;
+    margin-inline: auto;
+    padding: 16px max(var(--gutter), env(safe-area-inset-right))
+      max(20px, env(safe-area-inset-bottom)) max(var(--gutter), env(safe-area-inset-left));
+  }
+  .content > .error { margin: 0; }
+  .drop {
+    min-height: 0;
+    display: block;
+    padding: 22px 16px 16px;
+    border: 1px solid #d5e3fb;
+    border-radius: 20px;
+    background: linear-gradient(115deg, #f2f7ff 20%, #e5efff 100%);
+  }
+  .drop h1 { font-size: clamp(1.65rem, 7vw, 2.125rem); letter-spacing: -.045em; }
+  .flight { inset: 0 0 auto 51%; height: 108px; --plane: clamp(65px, 23vw, 121px); }
+  .flight img { top: 47%; left: 61%; }
+  .flight svg { left: 2%; width: 54%; height: 55%; }
+  .choose { gap: 22px; }
+  .choose .ui-button { min-height: 48px; width: 100%; border-radius: 12px; }
+  .rail aside, .transfers, .session-info {
+    min-width: 0;
+    margin: 0;
+    padding: 14px;
+    border: 1px solid var(--line);
+    border-radius: 17px;
+    background: white;
+  }
+  .rail .connections h2 {
+    display: flex;
+    font-size: .9375rem;
+    letter-spacing: -.015em;
+  }
+  .connections .device-list { margin: 5px 0 8px; }
+  .connections .device-list .row { padding: 9px 0; }
+  .connections h2 span { padding: 2px 8px; font-size: .75rem; }
+  .connections .device-icon { width: 38px; height: 38px; border-radius: 11px; }
+  .connections .pair-another { border-radius: 10px; background: #f5f8ff; }
+  .transfer-header { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .transfer-header .search {
+    width: 100%;
+    min-width: 0;
+    min-height: 44px;
+    border-radius: 10px;
+    background: #fafbfd;
+  }
+  .filters {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 3px;
+    margin-top: 10px;
+    padding: 3px;
+    border: 0;
+    border-radius: 12px;
+    background: #f0f3f8;
+  }
+  .filters button {
+    justify-content: center;
+    min-height: 44px;
+    padding: 4px;
+    margin: 0;
+    border: 0;
+    border-radius: 9px;
+    text-align: center;
+    font-size: .8125rem;
+    overflow-wrap: anywhere;
+  }
+  .filters button svg { display: none; }
+  .filters button[aria-pressed=true] { background: white; box-shadow: 0 1px 4px #15244821; }
+  .empty-list { padding: 25px 4px 16px; }
+  .empty-list img { width: 64px; height: auto; }
+  .files .file-info, .queue .file-info { overflow-wrap: anywhere; }
+  .files .sent { font-size: 0; gap: 0; }
+  .session-info button { margin-inline: 0; min-height: 44px; padding: 8px 2px; }
+  .session-info > div { border-top: 1px solid var(--line); margin-top: 4px; }
+  .join-stack { margin-top: 0; }
+}
+
+@media (max-width: 400px) {
+  .rail .pair-content:has(.qr-frame) {
+    display: flex;
+    text-align: center;
+  }
+  .rail .pair-content h2, .rail .pair-content > p { text-align: center; }
+  .rail .qr-frame { width: 148px; margin-top: 10px; }
+}
+
+@media (max-width: 640px) {
+  dialog[open] {
+    width: 100%;
+    max-width: 100%;
+    max-height: calc(100dvh - max(12px, env(safe-area-inset-top)));
+    margin: auto 0 0;
+    border-radius: 22px 22px 0 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .modal-content { padding-bottom: max(22px, env(safe-area-inset-bottom)); }
+  .expiry .ui-button, .pin-row .ui-button { width: 44px; min-height: 44px; }
+}
+
+@media (max-width: 840px) and (prefers-reduced-motion: no-preference) {
+  .ui-button, .filters button { transition: transform .16s ease, color .16s, background-color .16s, box-shadow .16s, border-color .16s; }
+  .ui-button:active:not(:disabled), .filters button:active { transform: scale(.97); }
+}

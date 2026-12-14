@@ -55,6 +55,8 @@ class Dashboard extends StatelessWidget {
     this.scanQr,
     this.manualConnect,
     this.openTrusted,
+    this.updateVersion,
+    this.openUpdate,
     this.discoveredPeers = const [],
     this.trustedHostIds = const {},
     this.onConnectPeer,
@@ -70,6 +72,8 @@ class Dashboard extends StatelessWidget {
   final bool isClient;
   final VoidCallback start, stop, send, renew;
   final VoidCallback? renewQr, scanQr, manualConnect, openTrusted;
+  final String? updateVersion;
+  final VoidCallback? openUpdate;
   final ValueChanged<Map<String, dynamic>> open;
   final List<DiscoveredPeer> discoveredPeers;
   final Set<String> trustedHostIds;
@@ -188,6 +192,17 @@ class Dashboard extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (updateVersion != null && openUpdate != null) ...[
+          OutlinedButton.icon(
+            onPressed: openUpdate,
+            icon: const Icon(Icons.system_update_alt_rounded),
+            label: Text(
+              'Update available · $updateVersion',
+              textAlign: TextAlign.center,
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
         _WelcomeActions(
           busy: busy,
           start: start,

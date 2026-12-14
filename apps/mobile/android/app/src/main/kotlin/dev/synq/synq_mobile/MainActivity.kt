@@ -1,6 +1,7 @@
 package dev.synq.synq_mobile
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -30,6 +31,29 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "synq/updates")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "installed" -> {
+                        @Suppress("DEPRECATION")
+                        val info = packageManager.getPackageInfo(packageName, 0)
+                        result.success(mapOf(
+                            "version" to info.versionName,
+                            "abi" to Build.SUPPORTED_ABIS.firstOrNull()
+                        ))
+                    }
+                    "open" -> {
+                        try {
+                            val url = Uri.parse(call.arguments as String)
+                            startActivity(Intent(Intent.ACTION_VIEW, url))
+                            result.success(null)
+                        } catch (error: Exception) {
+                            result.error("open_update", "Could not open the download link.", null)
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "synq/sharing")
             .setMethodCallHandler { call, result ->
                 val intent = Intent(this, SharingService::class.java)

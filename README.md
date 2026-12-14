@@ -45,3 +45,13 @@ flutter analyze
 flutter test
 flutter build apk --release --split-per-abi --obfuscate --split-debug-info=build/debug-info
 ```
+
+### Android updates
+
+Synq checks [GitHub Releases](https://github.com/Harshiiiitttt/Synq/releases) once at startup. With internet access, Android users on version 0.3.5 or later see **Update available** on the home screen when a newer stable release offers a compatible APK.
+
+1. Bump the version and build number in `apps/mobile/pubspec.yaml`. Sign with the same key as the installed APKs and make sure the Android version code increases. Keep using split builds for devices that received a split APK, since Android uses their ABI-specific version codes.
+2. Publish a stable GitHub release marked **Latest** with a matching tag, such as `v0.3.6`.
+3. Attach a universal APK named `Synq-0.3.6-android.apk` or split APKs named `Synq-0.3.6-arm64-android.apk`, `Synq-0.3.6-armv7-android.apk`, and `Synq-0.3.6-x64-android.apk` for the architectures supported.
+
+The button opens the APK in the default browser. Users confirm installation through Android.
