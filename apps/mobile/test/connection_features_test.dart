@@ -1,0 +1,126 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:synq_mobile/lan_discovery.dart';
+import 'package:synq_mobile/peer_client.dart';
+import 'package:synq_mobile/phone_host.dart';
+import 'package:synq_mobile/trust_store.dart';
+
+void main() {
+  test(
+    'phone-to-phone QR pairing without verification code, file transfer, and trusted reconnect',
+    () async {
+      final tempDir = await Directory.systemTemp.createTemp('synq-p2p-test-');
+      addTearDown(() async {
+        if (await tempDir.exists()) await tempDir.delete(recursive: true);
+      });
+
+      final hostTrust = await TrustStore.open(
+        file: File('${tempDir.path}${Platform.pathSeparator}host_trust.json'),
+      );
+      final clientTrust = await TrustStore.open(
+        file: File('${tempDir.path}${Platform.pathSeparator}client_trust.json'),
+      );
+
+      final host = await PhoneHost.start(
+        address: InternetAddress.loopbackIPv4,
+        loadAsset: (path) async => utf8.encode('asset:$path'),
+        trustStore: hostTrust,
+      );
+      addTearDown(host.close);
+
+      // Host exposes both a 5-minute PIN countdown and a single-use QR URL.
+      expect(host.pin, matches(RegExp(r'^\d{6}$')));
+      expect(host.pinRemainingSeconds, inInclusiveRange(290, 300));
+      expect(host.qrUrl, startsWith('${host.origin}/?pair='));
+      expect(host.qrUrl, contains('&fp=${host.fingerprint}'));
+
+      // Second phone scans QR -> connects directly without entering any 6-digit code.
+      final peer = await PeerClient.pairWithQr(
+        host.qrUrl,
+        trustStore: clientTrust,
+        deviceName: 'Second Phone',
+      );
+      addTearDown(peer.close);
+
+      // QR token is single-use.
+      expect(host.qrToken, isEmpty);
+      expect(host.devices, ['Second Phone']);
+
+      // Upload a file from second phone -> host phone.
+      final sampleFile = File('${tempDir.path}${Platform.pathSeparator}hello.txt');
+      await sampleFile.writeAsString('phone to phone transfer works!');
+      await peer.upload(sampleFile, 'hello.txt', (_) {});
+      expect(host.files.length, 1);
+      expect(host.files.first['name'], 'hello.txt');
+
+      // Share a file from host phone -> second phone and download + verify SHA-256.
+      final replyFile = File('${tempDir.path}${Platform.pathSeparator}reply.txt');
+      await replyFile.writeAsString('reply from host phone');
+      await host.share(replyFile, 'reply.txt', (_) {});
+      await peer.refresh();
+      final incoming = peer.files.firstWhere((f) => f['name'] == 'reply.txt');
+      final downloaded = await peer.downloadToTemp(
+        incoming['id'] as String,
+        'reply.txt',
+      );
+      expect(await downloaded.readAsString(), 'reply from host phone');
+      await downloaded.parent.delete(recursive: true);
+
+      // Close first connection and reconnect seamlessly via Trusted Devices (no PIN or QR!).
+      await peer.close();
+      final savedHost = clientTrust.trustedHostFor(host.hostId);
+      expect(savedHost, isNotNull);
+
+      final reconnected = await PeerClient.pairTrusted(
+        savedHost!,
+        trustStore: clientTrust,
+        deviceName: 'Second Phone',
+      );
+      addTearDown(reconnected.close);
+      expect(host.devices, ['Second Phone']);
+
+      // Revoking trust on host blocks future trusted reconnections.
+      expect(hostTrust.revokeClient(savedHost.deviceId), isTrue);
+      await expectLater(
+        () => PeerClient.pairTrusted(savedHost, trustStore: clientTrust),
+        throwsA(isA<PeerClientException>()),
+      );
+    },
+  );
+
+  test('LanDiscovery builds and ingests peer beacons while ignoring self', () {
+    final received = <List<DiscoveredPeer>>[];
+    final discovery = LanDiscovery(
+      selfId: 'self-id-1234',
+      onChanged: received.add,
+    );
+    discovery.setAdvertising(
+      origin: 'https://192.168.1.5:40000',
+      name: 'My Phone',
+    );
+    // Self packet should be ignored.
+    discovery.ingest(discovery.buildPayload());
+    expect(discovery.peers, isEmpty);
+
+    // Another peer's packet should be discovered.
+    discovery.ingest(
+      utf8.encode(
+        jsonEncode({
+          'service': 'synq',
+          'version': 1,
+          'id': 'pc-host-9999',
+          'name': 'Desktop PC',
+          'platform': 'windows',
+          'origin': 'http://192.168.1.10:54321',
+          'hasPin': true,
+        }),
+      ),
+    );
+    expect(discovery.peers.length, 1);
+    expect(discovery.peers.first.name, 'Desktop PC');
+    expect(discovery.peers.first.origin, 'http://192.168.1.10:54321');
+    expect(received.length, 1);
+  });
+}

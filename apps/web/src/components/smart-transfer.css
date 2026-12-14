@@ -1,0 +1,43 @@
+.send-order { max-height: 42dvh; overflow: auto; }
+.send-order li { display: flex; align-items: center; gap: 6px; padding: 5px 0; border-bottom: 1px solid var(--line); }
+.send-order span { color: var(--muted); font-variant-numeric: tabular-nums; min-width: 22px; }
+.send-order strong { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: .91rem; }
+.send-order button:disabled { opacity: .25; }
+@media (prefers-reduced-motion: no-preference) {
+  .queue li, .files li { animation: file-in .32s cubic-bezier(.2,.8,.2,1); }
+  .queue progress::-webkit-progress-value { transition: width .24s ease-out; }
+  @keyframes file-in { from { opacity: 0; transform: translateY(7px); } }
+}
+.file-trigger {
+  display: flex; flex: 1; gap: 14px; align-items: center; text-align: left;
+  min-width: 0; min-height: 44px; border-radius: 9px;
+}
+.file-trigger .lucide-chevron-right { color: #7889a5; }
+.file-trigger:hover strong, .file-trigger:hover .lucide-chevron-right { color: var(--blue); }
+dialog:has(.smart-transfer) { width: min(480px, 100% - 28px); }
+.smart-transfer { display: grid; grid-template-columns: minmax(0,1fr); gap: 16px; }
+.smart-transfer h2, .smart-transfer summary { display: flex; gap: 9px; align-items: center; }
+.smart-transfer h2 svg { color: var(--blue); }
+.detail-file { overflow-wrap: anywhere; }
+.detail-file p { margin-top: 3px; }
+.smart-transfer p, .metrics dt, .speed-graph figcaption { color: var(--muted); font-size: .86rem; }
+.rate { background: #f2f6ff; padding: 15px 18px; border-radius: 12px; }
+.rate strong { display: block; font-size: 1.55rem; letter-spacing: -.04em; font-variant-numeric: tabular-nums; }
+.speed-graph svg { width: 100%; height: 80px; margin: 10px 0 4px; }
+.speed-graph figcaption { font-size: .78rem; }
+.metrics { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(130px,100%),1fr)); gap: 12px 18px; }
+.metrics dd { font-weight: 590; }
+.metrics div:first-child dd { text-transform: capitalize; }
+.smart-transfer details { border-top: 1px solid var(--line); padding-top: 9px; }
+.smart-transfer summary { cursor: pointer; font-size: .9rem; font-weight: 540; min-height: 38px; }
+.smart-transfer summary svg { color: #078259; }
+.smart-transfer summary::after { content: "+"; margin-left: auto; }
+.smart-transfer details[open] summary::after { content: "−"; }
+.smart-transfer code { display: block; font-size: .85rem; overflow-wrap: anywhere; user-select: all; }
+@media (max-width: 640px) {
+  dialog:has(.smart-transfer) { margin: auto 0 0; width: 100%; max-width: 100%; border-radius: 20px 20px 0 0; }
+  .smart-transfer { gap: 12px; padding-bottom: env(safe-area-inset-bottom); }
+  .file-trigger { gap: 8px; }
+  .queue .row { flex-wrap: wrap; }
+  .queue .file-trigger { flex-basis: 150px; }
+}

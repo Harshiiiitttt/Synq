@@ -1,0 +1,122 @@
+[
+  {
+    "profile": "fast",
+    "policy": "fixed",
+    "mibPerSecond": 16.81,
+    "recoveryMs": 61,
+    "requests": 16,
+    "clientRssGrowthMiB": 28.6,
+    "verified": true,
+    "verifiedBytesResent": 0
+  },
+  {
+    "profile": "fast",
+    "policy": "adaptive",
+    "mibPerSecond": 25.6,
+    "recoveryMs": 142,
+    "requests": 6,
+    "clientRssGrowthMiB": 8.7,
+    "verified": true,
+    "verifiedBytesResent": 0
+  },
+  {
+    "profile": "fast",
+    "policy": "adaptive",
+    "mibPerSecond": 26.54,
+    "recoveryMs": 126,
+    "requests": 6,
+    "clientRssGrowthMiB": 26.4,
+    "verified": true,
+    "verifiedBytesResent": 0
+  },
+  {
+    "profile": "fast",
+    "policy": "fixed",
+    "mibPerSecond": 16.82,
+    "recoveryMs": 64,
+    "requests": 16,
+    "clientRssGrowthMiB": 12.3,
+    "verified": true,
+    "verifiedBytesResent": 0
+  },
+  {
+    "profile": "fast",
+    "policy": "fixed",
+    "mibPerSecond": 17.38,
+    "recoveryMs": 57,
+    "requests": 16,
+    "clientRssGrowthMiB": 29,
+    "verified": true,
+    "verifiedBytesResent": 0
+  },
+  {
+    "profile": "fast",
+    "policy": "adaptive",
+    "mibPerSecond": 20.38,
+    "recoveryMs": 142,
+    "requests": 6,
+    "clientRssGrowthMiB": 6,
+    "verified": true,
+    "verifiedBytesResent": 0
+  },
+  {
+    "profile": "slow",
+    "policy": "fixed",
+    "mibPerSecond": 1.5,
+    "recoveryMs": 663,
+    "requests": 16,
+    "clientRssGrowthMiB": 24.2,
+    "verified": true,
+    "verifiedBytesResent": 0
+  },
+  {
+    "profile": "slow",
+    "policy": "adaptive",
+    "mibPerSecond": 1.36,
+    "recoveryMs": 373,
+    "requests": 31,
+    "clientRssGrowthMiB": 15.1,
+    "verified": true,
+    "verifiedBytesResent": 0
+  },
+  {
+    "profile": "slow",
+    "policy": "adaptive",
+    "mibPerSecond": 1.35,
+    "recoveryMs": 391,
+    "requests": 31,
+    "clientRssGrowthMiB": 4.8,
+    "verified": true,
+    "verifiedBytesResent": 0
+  },
+  {
+    "profile": "slow",
+    "policy": "fixed",
+    "mibPerSecond": 1.49,
+    "recoveryMs": 745,
+    "requests": 16,
+    "clientRssGrowthMiB": 16.3,
+    "verified": true,
+    "verifiedBytesResent": 0
+  },
+  {
+    "profile": "slow",
+    "policy": "fixed",
+    "mibPerSecond": 1.51,
+    "recoveryMs": 667,
+    "requests": 16,
+    "clientRssGrowthMiB": 5,
+    "verified": true,
+    "verifiedBytesResent": 0
+  },
+  {
+    "profile": "slow",
+    "policy": "adaptive",
+    "mibPerSecond": 1.37,
+    "recoveryMs": 367,
+    "requests": 31,
+    "clientRssGrowthMiB": 8.7,
+    "verified": true,
+    "verifiedBytesResent": 0
+  }
+]

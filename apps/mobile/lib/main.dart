@@ -1,0 +1,883 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_file_dialog/flutter_file_dialog.dart';
+import 'package:file_picker/file_picker.dart';
+
+import 'dashboard.dart';
+import 'lan_discovery.dart';
+import 'peer_client.dart';
+import 'phone_host.dart';
+import 'qr_scanner_page.dart';
+import 'send_queue.dart';
+import 'smart_transfer.dart';
+import 'trust_store.dart';
+
+void main() => runApp(const SynqApp());
+
+class SynqApp extends StatelessWidget {
+  const SynqApp({super.key});
+
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+    title: 'Synq',
+    debugShowCheckedModeBanner: false,
+    theme: ThemeData(
+      colorScheme: ColorScheme.fromSeed(
+        seedColor: blue,
+      ).copyWith(primary: blue, surface: Colors.white),
+      scaffoldBackgroundColor: Colors.white,
+      appBarTheme: const AppBarTheme(
+        backgroundColor: Colors.white,
+        surfaceTintColor: Colors.transparent,
+      ),
+      dividerColor: line,
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          minimumSize: const Size(48, 50),
+          textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+        ),
+      ),
+    ),
+    home: const PhoneSession(),
+  );
+}
+
+bool privateAddress(InternetAddress address) {
+  final ip = address.rawAddress;
+  return ip.length == 4 &&
+      (ip[0] == 10 ||
+          (ip[0] == 172 && ip[1] >= 16 && ip[1] <= 31) ||
+          (ip[0] == 192 && ip[1] == 168));
+}
+
+class PhoneSession extends StatefulWidget {
+  const PhoneSession({super.key});
+  @override
+  State<PhoneSession> createState() => _PhoneSessionState();
+}
+
+class _PhoneSessionState extends State<PhoneSession> {
+  static const _sharing = MethodChannel('synq/sharing');
+  static const _links = MethodChannel('synq/links');
+
+  Future<void> _stopBackgroundSharing() async {
+    if (Platform.isAndroid) {
+      try {
+        await _sharing.invokeMethod<void>('stop');
+      } catch (_) {}
+    }
+  }
+
+  Directory? appStorageDir;
+  TrustStore? trustStore;
+  LanDiscovery? discovery;
+  List<DiscoveredPeer> discoveredPeers = [];
+
+  PhoneHost? host;
+  PeerClient? client;
+  Timer? timer;
+  String? error;
+  bool busy = false;
+  double progress = 0;
+  List<String> queue = [];
+  int current = 0;
+  bool cancelled = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_initServices());
+  }
+
+  Future<void> _initServices() async {
+    Directory baseDir = Directory.systemTemp;
+    try {
+      final path = await _sharing.invokeMethod<String>('storageDir');
+      if (path != null && path.isNotEmpty) baseDir = Directory(path);
+    } catch (_) {
+      // Fallback to systemTemp on platforms without custom channel implementation.
+    }
+    appStorageDir = baseDir;
+    // Clean up any leftover temporary session folders from a previous crash.
+    final staleSessions = Directory(
+      '${baseDir.path}${Platform.pathSeparator}synq_sessions',
+    );
+    try {
+      if (await staleSessions.exists()) {
+        await staleSessions.delete(recursive: true);
+      }
+    } catch (_) {}
+    final store = await TrustStore.open(
+      file: File('${baseDir.path}${Platform.pathSeparator}synq_trust.json'),
+    );
+    final lan = LanDiscovery(
+      selfId: store.hostId,
+      onChanged: (peers) {
+        if (mounted) setState(() => discoveredPeers = peers);
+      },
+    );
+    await lan.start();
+    if (!mounted) {
+      lan.stop();
+      return;
+    }
+    setState(() {
+      trustStore = store;
+      discovery = lan;
+      discoveredPeers = lan.peers;
+    });
+    _links.setMethodCallHandler((call) async {
+      if (call.method == 'openLink' && call.arguments is String) {
+        await _handleIncomingLink(call.arguments as String);
+      }
+    });
+    try {
+      final initial = await _links.invokeMethod<String>('initialLink');
+      if (initial != null && initial.isNotEmpty) {
+        await _handleIncomingLink(initial);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _handleIncomingLink(String raw) async {
+    if (!mounted || host != null || client != null || busy) return;
+    final parsed = ParsedPairingLink.parse(raw);
+    if (parsed == null || parsed.code == null) return;
+    await _connectWithQrRaw(raw);
+  }
+
+  @override
+  void dispose() {
+    timer?.cancel();
+    discovery?.stop();
+    unawaited(host?.close());
+    unawaited(client?.close());
+    if (host != null) unawaited(_stopBackgroundSharing());
+    super.dispose();
+  }
+
+  void notify(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> start() async {
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      final interfaces = await NetworkInterface.list(
+        type: InternetAddressType.IPv4,
+      );
+      final addresses = {
+        for (final network in interfaces)
+          for (final ip in network.addresses)
+            if (privateAddress(ip)) ip: network.name,
+      };
+      if (!mounted) return;
+      if (addresses.isEmpty) {
+        setState(() => error = 'Join a private Wi-Fi network, then try again.');
+        return;
+      }
+      final address = addresses.length == 1
+          ? addresses.keys.first
+          : await showDialog<InternetAddress>(
+              context: context,
+              builder: (ctx) => SimpleDialog(
+                title: const Text('Choose the network your computer uses'),
+                children: [
+                  for (final entry in addresses.entries)
+                    SimpleDialogOption(
+                      onPressed: () => Navigator.pop(ctx, entry.key),
+                      child: Text('${entry.value} · ${entry.key.address}'),
+                    ),
+                ],
+              ),
+            );
+      if (!mounted || address == null) return;
+      final server = await PhoneHost.start(
+        address: address,
+        loadAsset: (path) async {
+          final data = await rootBundle.load('web_client/$path');
+          return data.buffer.asUint8List(
+            data.offsetInBytes,
+            data.lengthInBytes,
+          );
+        },
+        trustStore: trustStore,
+        discovery: discovery,
+        storageRoot: appStorageDir == null
+            ? null
+            : Directory(
+                '${appStorageDir!.path}${Platform.pathSeparator}synq_sessions',
+              ),
+      );
+      try {
+        if (Platform.isAndroid && mounted) {
+          await _sharing
+              .invokeMethod<void>('start')
+              .timeout(const Duration(seconds: 8));
+        }
+      } catch (_) {
+        await server.close();
+        await _stopBackgroundSharing();
+        rethrow;
+      }
+      if (!mounted) {
+        await server.close();
+        await _stopBackgroundSharing();
+        return;
+      }
+      discovery?.setAdvertising(
+        origin: server.origin,
+        name: Platform.isIOS ? 'iPhone' : 'Android phone',
+        fingerprint: server.fingerprint,
+      );
+      setState(() => host = server);
+      var last = '';
+      final announced = <String>{};
+      timer = Timer.periodic(const Duration(seconds: 1), (_) {
+        final devices = server.connectedGuests;
+        final signature =
+            '${server.pin}|${server.pinRemainingSeconds}|${server.qrToken}|$devices|${server.fileCount}|${server.incoming}';
+        if (signature != last && mounted) {
+          final added = devices.entries
+              .where((device) => announced.add(device.key))
+              .toList();
+          if (added.isNotEmpty) {
+            notify('${added.first.value} connected');
+          }
+          last = signature;
+          setState(() {});
+        }
+      });
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => error =
+              'Could not start Synq. Check local network access and Wi-Fi.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> _startClientSession(PeerClient peer) async {
+    timer?.cancel();
+    setState(() {
+      client = peer;
+      error = null;
+    });
+    notify('Connected to ${peer.hostName}');
+    var failures = 0;
+    timer = Timer.periodic(const Duration(seconds: 2), (_) async {
+      final active = client;
+      if (active == null || !mounted) return;
+      try {
+        await active.refresh();
+        failures = 0;
+        if (mounted) setState(() {});
+      } catch (_) {
+        failures++;
+        if (failures >= 3 && mounted) {
+          notify('Connection to ${active.hostName} was lost.');
+          await _disconnectClient();
+        }
+      }
+    });
+  }
+
+  Future<void> _connectWithQrRaw(String raw) async {
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      final peer = await PeerClient.pairWithQr(raw, trustStore: trustStore);
+      if (!mounted) {
+        await peer.close();
+        return;
+      }
+      await _startClientSession(peer);
+    } catch (err) {
+      if (mounted) {
+        setState(() => error = err.toString());
+      }
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> scanQr() async {
+    if (busy) return;
+    final scanned = await Navigator.of(context).push<String>(
+      PageRouteBuilder<String>(
+        pageBuilder: (context, animation, secondaryAnimation) =>
+            const QrScannerPage(),
+        transitionDuration: const Duration(milliseconds: 260),
+        reverseTransitionDuration: const Duration(milliseconds: 220),
+        transitionsBuilder: (context, animation, secondaryAnimation, child) {
+          final curved = CurvedAnimation(
+            parent: animation,
+            curve: Curves.easeOutCubic,
+          );
+          return FadeTransition(
+            opacity: curved,
+            child: SlideTransition(
+              position: Tween<Offset>(
+                begin: const Offset(0, 0.08),
+                end: Offset.zero,
+              ).animate(curved),
+              child: child,
+            ),
+          );
+        },
+      ),
+    );
+    if (!mounted || scanned == null || scanned.isEmpty) return;
+    await _connectWithQrRaw(scanned);
+  }
+
+  Future<void> connectPeer(DiscoveredPeer peer) async {
+    if (busy) return;
+    final trusted = trustStore?.trustedHostFor(peer.id);
+    if (trusted != null) {
+      setState(() {
+        busy = true;
+        error = null;
+      });
+      try {
+        final connected = await PeerClient.pairTrusted(
+          trusted,
+          originOverride: peer.origin,
+          fingerprintOverride: peer.fingerprint,
+          trustStore: trustStore,
+        );
+        if (!mounted) {
+          await connected.close();
+          return;
+        }
+        await _startClientSession(connected);
+        return;
+      } catch (_) {
+        // Fall through to 6-digit code prompt if trust was revoked on host.
+      } finally {
+        if (mounted) setState(() => busy = false);
+      }
+    }
+    if (!mounted) return;
+    final code = await _promptPinDialog(peer.name);
+    if (!mounted || code == null || code.isEmpty) return;
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      final connected = await PeerClient.pairWithCode(
+        origin: peer.origin,
+        code: code,
+        fingerprint: peer.fingerprint,
+        trustStore: trustStore,
+      );
+      if (!mounted) {
+        await connected.close();
+        return;
+      }
+      await _startClientSession(connected);
+    } catch (err) {
+      if (mounted) setState(() => error = err.toString());
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<String?> _promptPinDialog(String peerName) async {
+    final controller = TextEditingController();
+    return showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Pair with $peerName'),
+        content: TextField(
+          controller: controller,
+          keyboardType: TextInputType.number,
+          maxLength: 7,
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: '6-digit code',
+            hintText: '123 456',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () =>
+                Navigator.pop(ctx, controller.text.replaceAll(RegExp(r'\s+'), '')),
+            child: const Text('Connect'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> manualConnect() async {
+    if (busy) return;
+    final addressCtrl = TextEditingController();
+    final codeCtrl = TextEditingController();
+    final result = await showDialog<({String address, String code})>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Connect manually'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: addressCtrl,
+              keyboardType: TextInputType.url,
+              decoration: const InputDecoration(
+                labelText: 'Host URL or invitation link',
+                hintText: 'http://192.168.1.10:54321',
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: codeCtrl,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                labelText: '6-digit code (not needed for invite link)',
+                hintText: '123 456',
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, (
+              address: addressCtrl.text.trim(),
+              code: codeCtrl.text.replaceAll(RegExp(r'\s+'), ''),
+            )),
+            child: const Text('Connect'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || result == null || result.address.isEmpty) return;
+    final parsed = ParsedPairingLink.parse(result.address);
+    if (parsed != null && parsed.code != null) {
+      await _connectWithQrRaw(result.address);
+      return;
+    }
+    if (parsed == null || result.code.isEmpty) {
+      setState(() => error = 'Enter a valid host address and 6-digit code.');
+      return;
+    }
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      final connected = await PeerClient.pairWithCode(
+        origin: parsed.origin,
+        code: result.code,
+        fingerprint: parsed.fingerprint,
+        trustStore: trustStore,
+      );
+      if (!mounted) {
+        await connected.close();
+        return;
+      }
+      await _startClientSession(connected);
+    } catch (err) {
+      if (mounted) setState(() => error = err.toString());
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> openTrusted() async {
+    final store = trustStore;
+    if (store == null) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          final hosts = store.listTrustedHosts();
+          final clients = store.listClients();
+          return SafeArea(
+            child: ListView(
+              shrinkWrap: true,
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
+              children: [
+                const Text('Trusted devices', style: title),
+                const SizedBox(height: 6),
+                const Text(
+                  'Previously paired devices reconnect without a code or QR.',
+                  style: body,
+                ),
+                const SizedBox(height: 16),
+                if (hosts.isEmpty && clients.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 16),
+                    child: Text('No trusted devices saved yet.', style: body),
+                  ),
+                if (hosts.isNotEmpty) ...[
+                  const Text(
+                    'Hosts you connect to',
+                    style: TextStyle(fontWeight: FontWeight.w700, color: ink),
+                  ),
+                  const SizedBox(height: 6),
+                  for (final item in hosts)
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.verified_user_outlined, color: blue),
+                      title: Text(item.hostName),
+                      subtitle: Text(item.origin.replaceFirst(RegExp(r'^https?://'), '')),
+                      trailing: IconButton(
+                        tooltip: 'Remove',
+                        icon: const Icon(Icons.delete_outline_rounded),
+                        onPressed: () {
+                          store.removeTrustedHost(item.hostId);
+                          setSheetState(() {});
+                          if (mounted) setState(() {});
+                        },
+                      ),
+                      onTap: host != null || client != null
+                          ? null
+                          : () async {
+                              Navigator.pop(ctx);
+                              setState(() {
+                                busy = true;
+                                error = null;
+                              });
+                              try {
+                                final connected = await PeerClient.pairTrusted(
+                                  item,
+                                  trustStore: store,
+                                );
+                                if (mounted) await _startClientSession(connected);
+                              } catch (err) {
+                                if (mounted) setState(() => error = err.toString());
+                              } finally {
+                                if (mounted) setState(() => busy = false);
+                              }
+                            },
+                    ),
+                ],
+                if (clients.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Devices trusted to connect to this phone',
+                    style: TextStyle(fontWeight: FontWeight.w700, color: ink),
+                  ),
+                  const SizedBox(height: 6),
+                  for (final item in clients)
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.devices_rounded, color: blue),
+                      title: Text(item['name'] as String),
+                      subtitle: const Text('Can reconnect automatically'),
+                      trailing: IconButton(
+                        tooltip: 'Revoke',
+                        icon: const Icon(Icons.delete_outline_rounded),
+                        onPressed: () {
+                          store.revokeClient(item['id'] as String);
+                          setSheetState(() {});
+                          if (mounted) setState(() {});
+                        },
+                      ),
+                    ),
+                ],
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _disconnectClient() async {
+    final active = client;
+    if (active == null) return;
+    timer?.cancel();
+    setState(() {
+      client = null;
+      busy = true;
+    });
+    try {
+      await active.close();
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> stop() async {
+    if (client != null) {
+      await _disconnectClient();
+      return;
+    }
+    final server = host;
+    if (server == null || busy) return;
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('End this session?'),
+        content: const Text(
+          'Connected devices will disconnect and temporary files will be removed. Save any files you need first.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Keep open'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('End session'),
+          ),
+        ],
+      ),
+    );
+    if (accepted != true || !mounted) return;
+    timer?.cancel();
+    discovery?.setAdvertising(origin: null);
+    setState(() {
+      host = null;
+      busy = true;
+    });
+    try {
+      await server.close();
+    } catch (_) {
+      notify('Could not finish cleaning temporary files.');
+    } finally {
+      await _stopBackgroundSharing();
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> send() async {
+    final server = host;
+    final peer = client;
+    if ((server == null && peer == null) || busy) return;
+    setState(() {
+      busy = true;
+      cancelled = false;
+    });
+    try {
+      final picked = await FilePicker.pickFiles();
+      if (!mounted || picked.isEmpty) return;
+      final batch = picked.length == 1
+          ? picked
+          : await reviewQueue(context, picked);
+      if (!mounted || batch == null || batch.isEmpty) return;
+      setState(() {
+        queue = [for (final file in batch) file.name];
+        current = 0;
+        progress = 0;
+      });
+      final failed = <String>[];
+      int sent = 0;
+      for (final (index, item) in batch.indexed) {
+        if (!mounted || cancelled) break;
+        setState(() {
+          current = index;
+          progress = 0;
+        });
+        if (server != null && server.devices.isEmpty) {
+          notify('Device disconnected. $sent of ${batch.length} shared.');
+          return;
+        }
+        try {
+          final path = item.path;
+          if (path == null) throw StateError('File unavailable');
+          final file = File(path);
+          final size = await file.length();
+          final clock = Stopwatch()..start();
+          void onProgress(int copied) {
+            if (!mounted || clock.elapsedMilliseconds < 70 || size == 0) return;
+            clock.reset();
+            setState(() => progress = (copied / size).clamp(0, 1).toDouble());
+          }
+          if (server != null) {
+            await server.share(
+              file,
+              item.name,
+              onProgress,
+              cancelled: () => cancelled || !mounted,
+            );
+          } else if (peer != null) {
+            await peer.upload(
+              file,
+              item.name,
+              onProgress,
+              cancelled: () => cancelled || !mounted,
+            );
+            await peer.refresh();
+          }
+          sent++;
+          if (mounted) setState(() => progress = 1);
+        } catch (_) {
+          if (!cancelled) failed.add(item.name);
+        }
+      }
+      if (!mounted) return;
+      if (cancelled) {
+        notify('Cancelled. $sent of ${batch.length} shared.');
+      } else if (failed.isNotEmpty) {
+        notify(
+          '$sent of ${batch.length} shared. Failed to share ${failed.first}${failed.length > 1 ? ' and ${failed.length - 1} more' : ''}.',
+        );
+      } else {
+        if (!MediaQuery.disableAnimationsOf(context)) {
+          await Future<void>.delayed(const Duration(milliseconds: 420));
+        }
+        notify(
+          sent == 1
+              ? 'File ready to download.'
+              : '$sent files ready to download.',
+        );
+      }
+    } catch (_) {
+      notify(
+        'Could not share. Check the connection, available space and file size.',
+      );
+    } finally {
+      if (Platform.isAndroid) {
+        try {
+          await FilePicker.clearTemporaryFiles();
+        } on PlatformException {
+          // The Android cache can also be reclaimed by the system.
+        }
+      }
+      if (mounted) {
+        setState(() {
+          busy = false;
+          progress = 0;
+          queue = [];
+        });
+      }
+    }
+  }
+
+  void open(Map<String, dynamic> file) {
+    final server = host;
+    final peer = client;
+    final id = file['id'] as String;
+    if (server != null) {
+      showSmartTransfer(
+        context,
+        file: file,
+        stats: server.stats(id),
+        updates: file.containsKey('verifiedBytes')
+            ? server.watchUpload(id)
+            : null,
+        save: file['isOwn'] == true
+            ? null
+            : () async {
+                final path = await FlutterFileDialog.saveFile(
+                  params: SaveFileDialogParams(
+                    sourceFilePath: server.fileFor(id).path,
+                    fileName: file['name'] as String,
+                    localOnly: true,
+                  ),
+                );
+                if (path != null) notify('File saved.');
+              },
+      );
+    } else if (peer != null) {
+      showSmartTransfer(
+        context,
+        file: file,
+        stats: Future.value(null),
+        save: file['isOwn'] == true
+            ? null
+            : () async {
+                final tempFile = await peer.downloadToTemp(
+                  id,
+                  file['name'] as String,
+                );
+                try {
+                  final path = await FlutterFileDialog.saveFile(
+                    params: SaveFileDialogParams(
+                      sourceFilePath: tempFile.path,
+                      fileName: file['name'] as String,
+                      localOnly: true,
+                    ),
+                  );
+                  if (path != null) notify('File saved.');
+                } finally {
+                  try {
+                    await tempFile.parent.delete(recursive: true);
+                  } catch (_) {}
+                }
+              },
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final server = host;
+    final peer = client;
+    final trustedIds = {
+      for (final item in trustStore?.listTrustedHosts() ?? <TrustedHost>[])
+        item.hostId,
+    };
+    return PopScope(
+      canPop: server == null && peer == null,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) stop();
+      },
+      child: Dashboard(
+        address: server?.origin ?? peer?.origin,
+        pin: server?.pin ?? '',
+        pinRemainingSeconds: server?.pinRemainingSeconds ?? 0,
+        qrUrl: server?.qrUrl,
+        renewQr: server == null ? null : () => setState(() => server.renewQr()),
+        isClient: peer != null,
+        peerTitle: peer?.hostName,
+        devices: server?.devices ?? peer?.devices ?? [],
+        files: server != null
+            ? [...server.incoming, ...server.files]
+            : [...?peer?.files],
+        busy: busy,
+        fingerprint: server?.fingerprint,
+        discoveredPeers: discoveredPeers,
+        trustedHostIds: trustedIds,
+        onConnectPeer: connectPeer,
+        scanQr: scanQr,
+        manualConnect: manualConnect,
+        openTrusted: trustStore == null ? null : openTrusted,
+        sending: queue.isEmpty
+            ? null
+            : SendProgress(
+                names: queue,
+                index: current,
+                fraction: progress,
+                cancel: () => cancelled = true,
+              ),
+        error: error,
+        start: start,
+        stop: stop,
+        send: send,
+        open: open,
+        renew: () => setState(() => server?.renewPin()),
+      ),
+    );
+  }
+}

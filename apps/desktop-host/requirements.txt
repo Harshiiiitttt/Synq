@@ -1,0 +1,6 @@
+fastapi>=0.121,<1
+anyio>=4.1,<5
+uvicorn>=0.38,<1
+qrcode>=8.2,<9
+Pillow>=12,<13
+psutil>=7.1,<8

@@ -1,0 +1,1094 @@
+import 'dart:io';
+import 'dart:ui' show PathMetric;
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_svg/flutter_svg.dart';
+import 'package:qr_flutter/qr_flutter.dart';
+
+import 'lan_discovery.dart';
+import 'send_queue.dart';
+
+part 'welcome.dart';
+
+const blue = Color(0xff205bea);
+const ink = Color(0xff131b2c);
+const line = Color(0xffe0e7f1);
+const muted = Color(0xff52617a);
+const title = TextStyle(
+  fontSize: 22,
+  height: 1.25,
+  fontWeight: FontWeight.w700,
+  color: ink,
+  letterSpacing: -.6,
+);
+const body = TextStyle(fontSize: 15, height: 1.45, color: muted);
+
+String _formatCountdown(int seconds) {
+  final clamped = seconds.clamp(0, 3600);
+  final mins = clamped ~/ 60;
+  final secs = (clamped % 60).toString().padLeft(2, '0');
+  return '$mins:$secs';
+}
+
+class Dashboard extends StatelessWidget {
+  const Dashboard({
+    super.key,
+    required this.address,
+    required this.pin,
+    required this.devices,
+    required this.files,
+    required this.busy,
+    required this.start,
+    required this.stop,
+    required this.send,
+    required this.renew,
+    required this.open,
+    this.error,
+    this.sending,
+    this.fingerprint,
+    this.pinRemainingSeconds = 300,
+    this.qrUrl,
+    this.renewQr,
+    this.isClient = false,
+    this.peerTitle,
+    this.scanQr,
+    this.manualConnect,
+    this.openTrusted,
+    this.discoveredPeers = const [],
+    this.trustedHostIds = const {},
+    this.onConnectPeer,
+  });
+
+  final String? address, error, fingerprint, qrUrl, peerTitle;
+  final Widget? sending;
+  final String pin;
+  final int pinRemainingSeconds;
+  final List<String> devices;
+  final List<Map<String, dynamic>> files;
+  final bool busy;
+  final bool isClient;
+  final VoidCallback start, stop, send, renew;
+  final VoidCallback? renewQr, scanQr, manualConnect, openTrusted;
+  final ValueChanged<Map<String, dynamic>> open;
+  final List<DiscoveredPeer> discoveredPeers;
+  final Set<String> trustedHostIds;
+  final ValueChanged<DiscoveredPeer>? onConnectPeer;
+
+  @override
+  Widget build(BuildContext context) {
+    final online = address != null;
+    return Scaffold(
+      appBar: AppBar(
+        titleSpacing: 20,
+        toolbarHeight: 66,
+        title: SvgPicture.asset(
+          'assets/brand.svg',
+          width: 74,
+          semanticsLabel: 'Synq',
+        ),
+        centerTitle: false,
+        actions: [
+          if (openTrusted != null)
+            IconButton(
+              tooltip: 'Trusted devices',
+              onPressed: openTrusted,
+              icon: const Icon(Icons.verified_user_outlined, color: muted),
+            ),
+          if (online && fingerprint != null && !isClient)
+            IconButton(
+              tooltip: 'Verify connection',
+              onPressed: () => _verify(context),
+              icon: const Icon(Icons.lock_outline_rounded, color: blue),
+            ),
+          if (online)
+            IconButton(
+              tooltip: isClient ? 'Disconnect' : 'End session',
+              icon: const Icon(Icons.power_settings_new_rounded),
+              onPressed: busy ? null : stop,
+            ),
+          const SizedBox(width: 12),
+        ],
+        bottom: const PreferredSize(
+          preferredSize: Size.fromHeight(1),
+          child: Divider(height: 1, color: line),
+        ),
+      ),
+      body: SafeArea(
+        top: false,
+        child: LayoutBuilder(
+          builder: (context, bounds) {
+            final split =
+                bounds.maxWidth >= 720 &&
+                MediaQuery.textScalerOf(context).scale(16) <= 22;
+            final connection = isClient
+                ? _clientConnection(context)
+                : _connection(context);
+            final transfers = _transfers(context);
+            final disableMotion = MediaQuery.disableAnimationsOf(context);
+            final viewKey = !online
+                ? 'welcome'
+                : isClient
+                ? 'client'
+                : 'host';
+            return SingleChildScrollView(
+              padding: EdgeInsets.all(bounds.maxWidth < 360 ? 14 : 22),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: split && online ? 1100 : 540,
+                  ),
+                  child: AnimatedSwitcher(
+                    duration: Duration(milliseconds: disableMotion ? 0 : 280),
+                    switchInCurve: Curves.easeOutCubic,
+                    switchOutCurve: Curves.easeInCubic,
+                    transitionBuilder: (child, animation) => FadeTransition(
+                      opacity: animation,
+                      child: SlideTransition(
+                        position: Tween<Offset>(
+                          begin: const Offset(0, 0.03),
+                          end: Offset.zero,
+                        ).animate(animation),
+                        child: child,
+                      ),
+                    ),
+                    child: KeyedSubtree(
+                      key: ValueKey(viewKey),
+                      child: !online
+                          ? _welcome(context)
+                          : split
+                          ? Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Expanded(flex: 4, child: connection),
+                                const SizedBox(width: 30),
+                                Expanded(flex: 5, child: transfers),
+                              ],
+                            )
+                          : Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                connection,
+                                const SizedBox(height: 26),
+                                transfers,
+                              ],
+                            ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _welcome(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _WelcomeActions(
+          busy: busy,
+          start: start,
+          scan: scanQr,
+          manual: manualConnect,
+        ),
+        if (discoveredPeers.isNotEmpty) ...[
+          const SizedBox(height: 18),
+          Container(
+            padding: const EdgeInsets.all(18),
+            decoration: BoxDecoration(
+              color: const Color(0xfff8faff),
+              border: Border.all(color: line),
+              borderRadius: BorderRadius.circular(18),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Row(
+                  children: [
+                    Icon(Icons.wifi_rounded, color: blue, size: 20),
+                    SizedBox(width: 8),
+                    Text(
+                      'Nearby on Wi-Fi',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                        color: ink,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                for (final peer in discoveredPeers) ...[
+                  InkWell(
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: busy || onConnectPeer == null
+                        ? null
+                        : () => onConnectPeer!(peer),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        vertical: 10,
+                        horizontal: 4,
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            peer.platform == 'android' || peer.platform == 'ios'
+                                ? Icons.smartphone_rounded
+                                : Icons.laptop_mac_rounded,
+                            color: blue,
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  peer.name,
+                                  style: const TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w600,
+                                    color: ink,
+                                  ),
+                                ),
+                                Text(
+                                  trustedHostIds.contains(peer.id)
+                                      ? 'Trusted · Tap to reconnect'
+                                      : '${peer.platform} · Tap to pair',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    color: trustedHostIds.contains(peer.id)
+                                        ? const Color(0xff087458)
+                                        : muted,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const Icon(Icons.chevron_right, color: muted),
+                        ],
+                      ),
+                    ),
+                  ),
+                  if (peer != discoveredPeers.last)
+                    const Divider(height: 1, color: line),
+                ],
+              ],
+            ),
+          ),
+        ],
+        if (error != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 18),
+            child: Text(error!, style: const TextStyle(color: Colors.red)),
+          ),
+        const SizedBox(height: 20),
+        const _Hint(
+          Icons.wifi_rounded,
+          'Connect both devices to the same network.',
+        ),
+        const SizedBox(height: 12),
+        _Hint(
+          Icons.phone_android_rounded,
+          Platform.isAndroid
+              ? 'Sharing stays active with the screen off.'
+              : 'Keep Synq open while sharing.',
+        ),
+      ],
+    );
+  }
+
+  void _verify(BuildContext context) {
+    showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Verify connection'),
+        scrollable: true,
+        content: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'In the browser’s certificate viewer, compare the certificate SHA-256 fingerprint with this one. Continue only if every digit matches.',
+              style: body,
+            ),
+            const SizedBox(height: 16),
+            SelectableText(
+              RegExp(
+                '.{8}',
+              ).allMatches(fingerprint!).map((part) => part[0]).join(' '),
+              style: const TextStyle(
+                fontFamily: 'monospace',
+                color: ink,
+                fontSize: 15,
+                height: 1.55,
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _clientConnection(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(
+        color: const Color(0xffeff5ff),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      padding: const EdgeInsets.all(18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.devices_rounded, color: blue, size: 30),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      peerTitle ?? 'Connected host',
+                      style: const TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w700,
+                        color: ink,
+                      ),
+                    ),
+                    Text(
+                      devices.isEmpty
+                          ? 'Connected'
+                          : 'Connected · ${devices.join(', ')}',
+                      style: const TextStyle(
+                        color: Color(0xff087458),
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          FilledButton.icon(
+            onPressed: busy ? null : send,
+            icon: const Icon(Icons.add_rounded),
+            label: Text(
+              busy
+                  ? (sending == null ? 'Selecting files…' : 'Sending…')
+                  : 'Choose files',
+              textAlign: TextAlign.center,
+            ),
+          ),
+          const SizedBox(height: 10),
+          const Text(
+            'Files are transferred directly over your local Wi-Fi.',
+            style: body,
+            textAlign: TextAlign.center,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _connection(BuildContext context) {
+    final hasQr = qrUrl != null && qrUrl!.isNotEmpty;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (devices.isNotEmpty) ...[
+          _FadeSlideIn(
+            key: ValueKey('connected-${devices.length}'),
+            child: Container(
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [Color(0xfff3f8ff), Color(0xffe5efff)],
+                ),
+                border: Border.all(color: const Color(0xffcfe0ff)),
+                borderRadius: BorderRadius.circular(22),
+                boxShadow: const [
+                  BoxShadow(
+                    color: Color(0x121d56d8),
+                    blurRadius: 18,
+                    offset: Offset(0, 6),
+                  ),
+                ],
+              ),
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final name in devices)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 16),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 46,
+                            height: 46,
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
+                                color: const Color(0xffd7e5ff),
+                              ),
+                            ),
+                            child: Icon(
+                              name.toLowerCase().contains('phone') ||
+                                      name.toLowerCase().contains('android')
+                                  ? Icons.smartphone_rounded
+                                  : Icons.laptop_mac_rounded,
+                              color: blue,
+                              size: 26,
+                            ),
+                          ),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  name,
+                                  style: const TextStyle(
+                                    fontSize: 17,
+                                    fontWeight: FontWeight.w700,
+                                    color: ink,
+                                  ),
+                                ),
+                                const SizedBox(height: 3),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 2,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xffe3f8f0),
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                  child: const Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        Icons.circle,
+                                        size: 7,
+                                        color: Color(0xff10b77f),
+                                      ),
+                                      SizedBox(width: 5),
+                                      Flexible(
+                                        child: Text(
+                                          'Connected',
+                                          style: TextStyle(
+                                            color: Color(0xff087458),
+                                            fontWeight: FontWeight.w600,
+                                            fontSize: 13,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  FilledButton.icon(
+                    onPressed: busy ? null : send,
+                    icon: const Icon(Icons.add_rounded),
+                    label: Text(
+                      busy
+                          ? (sending == null ? 'Selecting files…' : 'Sharing…')
+                          : 'Choose files',
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  const Text(
+                    'Shared over local Wi-Fi · Up to 8 GiB per file',
+                    style: body,
+                    textAlign: TextAlign.center,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
+        _CollapsiblePairing(
+          deviceCount: devices.length,
+          hasPin: pin.isNotEmpty,
+          hasQr: hasQr,
+          onRenewPin: renew,
+          onRenewQr: renewQr,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(18),
+                decoration: BoxDecoration(
+                  color: const Color(0xfff1f6ff),
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      devices.isEmpty
+                          ? 'Pair a phone or computer'
+                          : 'Pair another device',
+                      style: title,
+                    ),
+                    if (hasQr) ...[
+                      const SizedBox(height: 12),
+                      const Text(
+                        'Scan QR with Synq or camera — opens the app or website directly without a code.',
+                        style: body,
+                      ),
+                      const SizedBox(height: 14),
+                      Center(
+                        child: Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(color: line),
+                          ),
+                          child: QrImageView(
+                            data: qrUrl!,
+                            version: QrVersions.auto,
+                            size: 180,
+                            backgroundColor: Colors.white,
+                          ),
+                        ),
+                      ),
+                      if (renewQr != null)
+                        Center(
+                          child: TextButton.icon(
+                            onPressed: renewQr,
+                            icon: const Icon(Icons.refresh_rounded, size: 18),
+                            label: const Text('New QR code'),
+                          ),
+                        ),
+                      const Divider(height: 24, color: line),
+                    ],
+                    const SizedBox(height: 6),
+                    const Text('Or open this link in a browser', style: body),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: SelectableText(
+                            address ?? '',
+                            style: const TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Copy address',
+                          icon: const Icon(Icons.copy_rounded, size: 20),
+                          onPressed: () async {
+                            await Clipboard.setData(
+                              ClipboardData(text: address!),
+                            );
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(content: Text('Address copied')),
+                              );
+                            }
+                          },
+                        ),
+                      ],
+                    ),
+                    if (pin.isNotEmpty) ...[
+                      if (fingerprint != null) ...[
+                        const Text(
+                          'Your browser will warn about this temporary certificate. Check it before entering the code.',
+                          style: body,
+                        ),
+                        TextButton.icon(
+                          onPressed: () => _verify(context),
+                          icon: const Icon(Icons.lock_outline, size: 18),
+                          label: const Text('Verify fingerprint'),
+                        ),
+                      ],
+                      const Divider(height: 24, color: line),
+                      const Text(
+                        'Enter this one-time code (for links)',
+                        style: body,
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 12,
+                        runSpacing: 8,
+                        children: [
+                          FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: SelectableText(
+                              '${pin.substring(0, 3)} ${pin.substring(3)}',
+                              semanticsLabel: pin.split('').join(' '),
+                              style: const TextStyle(
+                                fontSize: 34,
+                                color: blue,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 3,
+                              ),
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xffe2edff),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  Icons.timer_outlined,
+                                  size: 16,
+                                  color: blue,
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  _formatCountdown(pinRemainingSeconds),
+                                  semanticsLabel:
+                                      'Expires in ${_formatCountdown(pinRemainingSeconds)}',
+                                  style: const TextStyle(
+                                    color: blue,
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 14,
+                                    fontFeatures: [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              if (pin.isEmpty)
+                TextButton(
+                  onPressed: renew,
+                  child: const Text('Get a new code'),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _transfers(BuildContext context) {
+    final disableMotion = MediaQuery.disableAnimationsOf(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            const Expanded(child: Text('Transfers', style: title)),
+            if (files.isNotEmpty)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                decoration: BoxDecoration(
+                  color: const Color(0xffedf4ff),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  '${files.length}',
+                  style: const TextStyle(
+                    color: blue,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 13,
+                  ),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        AnimatedSwitcher(
+          duration: Duration(milliseconds: disableMotion ? 0 : 280),
+          switchInCurve: Curves.easeOutCubic,
+          switchOutCurve: Curves.easeInCubic,
+          transitionBuilder: (child, anim) => FadeTransition(
+            opacity: anim,
+            child: SizeTransition(
+              sizeFactor: anim,
+              axisAlignment: -1,
+              child: child,
+            ),
+          ),
+          child: sending ?? const SizedBox.shrink(),
+        ),
+        if (files.isEmpty && sending == null)
+          _FadeSlideIn(
+            offset: const Offset(0, 10),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 30),
+              decoration: BoxDecoration(
+                color: const Color(0xfff9fbff),
+                border: Border.all(color: line),
+                borderRadius: BorderRadius.circular(18),
+              ),
+              child: Column(
+                children: [
+                  SvgPicture.asset('web_client/inbox.svg', height: 64),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Ready to share',
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                      color: ink,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  const Text(
+                    'Files you send and receive will appear here.',
+                    style: body,
+                    textAlign: TextAlign.center,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        if (files.isNotEmpty)
+          const Padding(
+            padding: EdgeInsets.only(bottom: 8),
+            child: Text('Tap a file for Smart Transfer details.', style: body),
+          ),
+        for (final file in files) ...[
+          _FadeSlideIn(
+            key: ValueKey('file-${file['id'] ?? file['name']}'),
+            offset: const Offset(0, 10),
+            duration: const Duration(milliseconds: 240),
+            child: AnimatedContainer(
+              duration: Duration(milliseconds: disableMotion ? 0 : 240),
+              curve: Curves.easeOutCubic,
+              margin: const EdgeInsets.only(bottom: 10),
+              decoration: BoxDecoration(
+                color: file.containsKey('verifiedBytes')
+                    ? const Color(0xfff2f7ff)
+                    : Colors.white,
+                border: Border.all(
+                  color: file.containsKey('verifiedBytes')
+                      ? const Color(0xffc8dcff)
+                      : line,
+                ),
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: _TapScale(
+                onTap: () => open(file),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 14,
+                  ),
+                  child: Row(
+                    children: [
+                      FileGlyph(file['name'] as String),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              file['name'] as String,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w600,
+                                color: ink,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            if (file['failed'] == true)
+                              const Text(
+                                'Verification failed',
+                                style: TextStyle(color: Colors.red),
+                              )
+                            else if (file['verifiedBytes'] case final int bytes)
+                              _Incoming(
+                                bytes,
+                                file['size'] as int,
+                                file['waiting'] == true,
+                              )
+                            else
+                              Text(
+                                file['isOwn'] == true
+                                    ? 'Sent by you'
+                                    : 'From ${file['sender'] ?? 'another device'}',
+                                style: body,
+                              ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      AnimatedSwitcher(
+                        duration: Duration(
+                          milliseconds: disableMotion ? 0 : 220,
+                        ),
+                        child: file.containsKey('verifiedBytes')
+                            ? const Icon(
+                                Icons.south_west_rounded,
+                                key: ValueKey('receiving'),
+                                color: blue,
+                                size: 20,
+                              )
+                            : file['isOwn'] == true
+                            ? const Icon(
+                                Icons.check_circle_rounded,
+                                key: ValueKey('sent'),
+                                color: Color(0xff087458),
+                                size: 20,
+                              )
+                            : const Icon(
+                                Icons.chevron_right,
+                                key: ValueKey('open'),
+                                color: muted,
+                              ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+        if (files.isNotEmpty)
+          const Padding(
+            padding: EdgeInsets.only(top: 10),
+            child: Text('Save files before ending this session.', style: body),
+          ),
+      ],
+    );
+  }
+}
+
+class _Incoming extends StatelessWidget {
+  const _Incoming(this.bytes, this.size, this.waiting);
+  final int bytes, size;
+  final bool waiting;
+
+  @override
+  Widget build(BuildContext context) {
+    final progress = (size == 0 ? 1.0 : bytes / size).clamp(0.0, 1.0);
+    final disableMotion = MediaQuery.disableAnimationsOf(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          bytes == size
+              ? 'Verifying file…'
+              : '${(progress * 100).floor()}% received${waiting ? ' · Waiting' : ''}',
+          style: const TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
+            color: blue,
+          ),
+        ),
+        const SizedBox(height: 6),
+        TweenAnimationBuilder<double>(
+          tween: Tween<double>(end: progress),
+          duration: Duration(milliseconds: disableMotion ? 0 : 260),
+          curve: Curves.easeOutCubic,
+          child: SvgPicture.asset('web_client/plane.svg', width: 22),
+          builder: (context, value, plane) => Column(
+            children: [
+              SizedBox(
+                height: 22,
+                child: Align(
+                  alignment: Alignment(value * 2 - 1, 0),
+                  child: plane,
+                ),
+              ),
+              const SizedBox(height: 3),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(999),
+                child: LinearProgressIndicator(
+                  value: value,
+                  minHeight: 6,
+                  backgroundColor: const Color(0xffd2e2ff),
+                  color: blue,
+                  semanticsLabel: 'Verified chunks',
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _Hint extends StatelessWidget {
+  const _Hint(this.icon, this.message);
+  final IconData icon;
+  final String message;
+  @override
+  Widget build(BuildContext context) => Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Icon(icon, color: muted, size: 18),
+      const SizedBox(width: 10),
+      Expanded(child: Text(message, style: body.copyWith(fontSize: 13))),
+    ],
+  );
+}
+
+class _CollapsiblePairing extends StatefulWidget {
+  const _CollapsiblePairing({
+    required this.deviceCount,
+    required this.hasPin,
+    required this.hasQr,
+    required this.onRenewPin,
+    required this.onRenewQr,
+    required this.child,
+  });
+
+  final int deviceCount;
+  final bool hasPin;
+  final bool hasQr;
+  final VoidCallback onRenewPin;
+  final VoidCallback? onRenewQr;
+  final Widget child;
+
+  @override
+  State<_CollapsiblePairing> createState() => _CollapsiblePairingState();
+}
+
+class _CollapsiblePairingState extends State<_CollapsiblePairing> {
+  bool _expanded = false;
+
+  @override
+  void didUpdateWidget(covariant _CollapsiblePairing oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // Auto-collapse whenever a new device connects.
+    if (widget.deviceCount > oldWidget.deviceCount && _expanded) {
+      _expanded = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final connected = widget.deviceCount > 0;
+    if (!connected) return widget.child;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        OutlinedButton.icon(
+          onPressed: () {
+            final next = !_expanded;
+            if (next) {
+              if (!widget.hasPin) widget.onRenewPin();
+              if (!widget.hasQr) widget.onRenewQr?.call();
+            }
+            setState(() => _expanded = next);
+          },
+          icon: Icon(
+            _expanded ? Icons.expand_less_rounded : Icons.qr_code_rounded,
+          ),
+          label: Text(_expanded ? 'Hide QR & code' : 'Pair another device'),
+        ),
+        AnimatedSize(
+          duration: Duration(
+            milliseconds: MediaQuery.disableAnimationsOf(context) ? 0 : 220,
+          ),
+          curve: Curves.easeOutCubic,
+          alignment: Alignment.topCenter,
+          child: _expanded
+              ? Padding(
+                  padding: const EdgeInsets.only(top: 14),
+                  child: widget.child,
+                )
+              : const SizedBox.shrink(),
+        ),
+      ],
+    );
+  }
+}
+
+class _FadeSlideIn extends StatelessWidget {
+  const _FadeSlideIn({
+    super.key,
+    required this.child,
+    this.offset = const Offset(0, 14),
+    this.duration = const Duration(milliseconds: 280),
+  });
+
+  final Widget child;
+  final Offset offset;
+  final Duration duration;
+
+  @override
+  Widget build(BuildContext context) {
+    final effective = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : duration;
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0.0, end: 1.0),
+      duration: effective,
+      curve: Curves.easeOutCubic,
+      builder: (context, t, child) => Opacity(
+        opacity: t,
+        child: Transform.translate(
+          offset: Offset(offset.dx * (1 - t), offset.dy * (1 - t)),
+          child: child,
+        ),
+      ),
+      child: child,
+    );
+  }
+}
+
+class _TapScale extends StatefulWidget {
+  const _TapScale({required this.child, required this.onTap});
+  final Widget child;
+  final VoidCallback onTap;
+
+  @override
+  State<_TapScale> createState() => _TapScaleState();
+}
+
+class _TapScaleState extends State<_TapScale> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final disableMotion = MediaQuery.disableAnimationsOf(context);
+    return AnimatedScale(
+      scale: _pressed && !disableMotion ? 0.98 : 1.0,
+      duration: Duration(milliseconds: disableMotion ? 0 : 120),
+      curve: Curves.easeOutCubic,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: widget.onTap,
+        onHighlightChanged: (active) {
+          if (_pressed != active) setState(() => _pressed = active);
+        },
+        child: widget.child,
+      ),
+    );
+  }
+}
