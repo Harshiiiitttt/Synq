@@ -7,6 +7,7 @@ import 'package:flutter_file_dialog/flutter_file_dialog.dart';
 import 'package:file_picker/file_picker.dart';
 
 import 'dashboard.dart';
+import 'android_updates.dart';
 import 'lan_discovery.dart';
 import 'peer_client.dart';
 import 'phone_host.dart';
@@ -65,6 +66,9 @@ class PhoneSession extends StatefulWidget {
 class _PhoneSessionState extends State<PhoneSession> {
   static const _sharing = MethodChannel('synq/sharing');
   static const _links = MethodChannel('synq/links');
+  static const _updates = MethodChannel('synq/updates');
+
+  AndroidUpdate? _update;
 
   Future<void> _stopBackgroundSharing() async {
     if (Platform.isAndroid) {
@@ -93,6 +97,27 @@ class _PhoneSessionState extends State<PhoneSession> {
   void initState() {
     super.initState();
     unawaited(_initServices());
+    if (Platform.isAndroid) unawaited(_checkUpdate());
+  }
+
+  Future<void> _checkUpdate() async {
+    try {
+      final info = await _updates.invokeMapMethod<String, String>('installed');
+      final version = info?['version'];
+      if (version == null) return;
+      final update = await checkAndroidUpdate(version, info?['abi'] ?? '');
+      if (mounted && update != null) setState(() => _update = update);
+    } on PlatformException {
+      // Updates are optional and independent of the sharing session.
+    }
+  }
+
+  Future<void> _openUpdate(Uri url) async {
+    try {
+      await _updates.invokeMethod<void>('open', url.toString());
+    } on PlatformException {
+      notify('Could not open the update download.');
+    }
   }
 
   Future<void> _initServices() async {
@@ -863,6 +888,8 @@ class _PhoneSessionState extends State<PhoneSession> {
         scanQr: scanQr,
         manualConnect: manualConnect,
         openTrusted: trustStore == null ? null : openTrusted,
+        updateVersion: _update?.version,
+        openUpdate: _update == null ? null : () => _openUpdate(_update!.download),
         sending: queue.isEmpty
             ? null
             : SendProgress(
