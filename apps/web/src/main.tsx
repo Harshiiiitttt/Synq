@@ -114,10 +114,14 @@ function App() {
     <header className={session ? "topbar" : "join-header"}>
       <div className="shell header-shell">
         <img className="brand" src="/synq-logo.svg" width="75" height="24" alt="Synq" />
-        {session && <span className="network-badge">
-          {location.protocol === "https:" ? <><LockKeyhole size={14} /> Local network · Encrypted</>
-            : <><Wifi size={14} /> Local network · HTTP</>}
-          <span>· No cloud</span>
+        {session && <span className={"network-badge" + (count > 0 && !error ? " connected" : " waiting")}>
+          <span className={count > 0 && !error ? "badge-dot live" : "badge-dot radar"} aria-hidden="true" />
+          {count > 0 && !error ? (
+            <>{count === 1 ? `Connected to ${devices[0].name}` : `Connected to ${count} devices`} · Local Wi-Fi</>
+          ) : (
+            <>{location.protocol === "https:" ? <><LockKeyhole size={14} /> Waiting for device · Encrypted</>
+              : <><Wifi size={14} /> Waiting for device · Local Wi-Fi</>}</>
+          )}
         </span>}
         <div className="tools">
           {session && <>

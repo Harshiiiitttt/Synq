@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' show PathMetric;
 
@@ -62,6 +63,8 @@ class Dashboard extends StatelessWidget {
     this.discoveredPeers = const [],
     this.trustedHostIds = const {},
     this.onConnectPeer,
+    this.savingAll = false,
+    this.saveAll,
   });
 
   final String? address, error, fingerprint, qrUrl, peerTitle;
@@ -74,8 +77,9 @@ class Dashboard extends StatelessWidget {
   final List<Map<String, dynamic>> files;
   final bool busy;
   final bool isClient;
+  final bool savingAll;
   final VoidCallback start, stop, send, renew;
-  final VoidCallback? renewQr, scanQr, manualConnect, openTrusted;
+  final VoidCallback? renewQr, scanQr, manualConnect, openTrusted, saveAll;
   final String? updateVersion;
   final VoidCallback? openUpdate;
   final ValueChanged<Map<String, dynamic>> open;
@@ -147,17 +151,31 @@ class Dashboard extends StatelessWidget {
                     maxWidth: split && online ? 1100 : 540,
                   ),
                   child: AnimatedSwitcher(
-                    duration: Duration(milliseconds: disableMotion ? 0 : 280),
+                    duration: Duration(milliseconds: disableMotion ? 0 : 360),
                     switchInCurve: Curves.easeOutCubic,
                     switchOutCurve: Curves.easeInCubic,
+                    layoutBuilder: (currentChild, previousChildren) => Stack(
+                      alignment: Alignment.topCenter,
+                      children: [
+                        ...previousChildren,
+                        ?currentChild,
+                      ],
+                    ),
                     transitionBuilder: (child, animation) => FadeTransition(
                       opacity: animation,
-                      child: SlideTransition(
-                        position: Tween<Offset>(
-                          begin: const Offset(0, 0.03),
-                          end: Offset.zero,
+                      child: ScaleTransition(
+                        scale: Tween<double>(
+                          begin: 0.96,
+                          end: 1.0,
                         ).animate(animation),
-                        child: child,
+                        alignment: Alignment.topCenter,
+                        child: SlideTransition(
+                          position: Tween<Offset>(
+                            begin: const Offset(0, 0.035),
+                            end: Offset.zero,
+                          ).animate(animation),
+                          child: child,
+                        ),
                       ),
                     ),
                     child: KeyedSubtree(
@@ -215,86 +233,157 @@ class Dashboard extends StatelessWidget {
         ),
         if (discoveredPeers.isNotEmpty) ...[
           const SizedBox(height: 18),
-          Container(
-            padding: const EdgeInsets.all(18),
-            decoration: BoxDecoration(
-              color: const Color(0xfff8faff),
-              border: Border.all(color: line),
-              borderRadius: BorderRadius.circular(18),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Row(
-                  children: [
-                    Icon(Icons.wifi_rounded, color: blue, size: 20),
-                    SizedBox(width: 8),
-                    Text(
-                      'Nearby on Wi-Fi',
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
-                        color: ink,
+          _FadeSlideIn(
+            offset: const Offset(0, 10),
+            child: Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: const Color(0xfff6f9ff),
+                border: Border.all(color: const Color(0xffd6e4fc)),
+                borderRadius: BorderRadius.circular(22),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Row(
+                    children: [
+                      _RadarPulse(
+                        size: 30,
+                        icon: Icons.wifi_rounded,
+                        iconSize: 16,
                       ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                for (final peer in discoveredPeers) ...[
-                  InkWell(
-                    borderRadius: BorderRadius.circular(12),
-                    onTap: busy || onConnectPeer == null
-                        ? null
-                        : () => onConnectPeer!(peer),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        vertical: 10,
-                        horizontal: 4,
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(
-                            peer.platform == 'android' || peer.platform == 'ios'
-                                ? Icons.smartphone_rounded
-                                : Icons.laptop_mac_rounded,
-                            color: blue,
+                      SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          'Nearby on Wi-Fi',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                            color: ink,
                           ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  peer.name,
-                                  style: const TextStyle(
-                                    fontSize: 15,
-                                    fontWeight: FontWeight.w600,
-                                    color: ink,
-                                  ),
-                                ),
-                                Text(
-                                  trustedHostIds.contains(peer.id)
-                                      ? 'Trusted · Tap to reconnect'
-                                      : '${peer.platform} · Tap to pair',
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    color: trustedHostIds.contains(peer.id)
-                                        ? const Color(0xff087458)
-                                        : muted,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const Icon(Icons.chevron_right, color: muted),
-                        ],
+                        ),
                       ),
-                    ),
+                    ],
                   ),
-                  if (peer != discoveredPeers.last)
-                    const Divider(height: 1, color: line),
+                  const SizedBox(height: 12),
+                  for (final peer in discoveredPeers) ...[
+                    _TapScale(
+                      onTap: busy || onConnectPeer == null
+                          ? () {}
+                          : () {
+                              unawaited(HapticFeedback.selectionClick());
+                              onConnectPeer!(peer);
+                            },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 12,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(
+                            color: trustedHostIds.contains(peer.id)
+                                ? const Color(0xffbce8d8)
+                                : line,
+                          ),
+                          boxShadow: const [
+                            BoxShadow(
+                              color: Color(0x0a143c96),
+                              blurRadius: 10,
+                              offset: Offset(0, 3),
+                            ),
+                          ],
+                        ),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 42,
+                              height: 42,
+                              decoration: BoxDecoration(
+                                color: trustedHostIds.contains(peer.id)
+                                    ? const Color(0xffe7f9f2)
+                                    : const Color(0xffeef4ff),
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: Icon(
+                                peer.platform == 'android' ||
+                                        peer.platform == 'ios'
+                                    ? Icons.smartphone_rounded
+                                    : Icons.laptop_mac_rounded,
+                                color: trustedHostIds.contains(peer.id)
+                                    ? const Color(0xff087458)
+                                    : blue,
+                                size: 22,
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    peer.name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w600,
+                                      color: ink,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    trustedHostIds.contains(peer.id)
+                                        ? 'Trusted · Tap to reconnect'
+                                        : '${peer.platform} · Tap to pair',
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      color: trustedHostIds.contains(peer.id)
+                                          ? const Color(0xff087458)
+                                          : muted,
+                                      fontWeight:
+                                          trustedHostIds.contains(peer.id)
+                                          ? FontWeight.w600
+                                          : FontWeight.w400,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: trustedHostIds.contains(peer.id)
+                                    ? const Color(0xffe3f8f0)
+                                    : const Color(0xffedf4ff),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                trustedHostIds.contains(peer.id)
+                                    ? 'Connect'
+                                    : 'Pair',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: trustedHostIds.contains(peer.id)
+                                      ? const Color(0xff087458)
+                                      : blue,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    if (peer != discoveredPeers.last) const SizedBox(height: 8),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
         ],
@@ -357,25 +446,52 @@ class Dashboard extends StatelessWidget {
   }
 
   Widget _clientConnection(BuildContext context) {
+    final hostLabel = peerTitle ?? 'Connected host';
     return Container(
       decoration: BoxDecoration(
-        color: const Color(0xffeff5ff),
-        borderRadius: BorderRadius.circular(20),
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xfff3f8ff), Color(0xffe5efff)],
+        ),
+        border: Border.all(color: const Color(0xffcfe0ff)),
+        borderRadius: BorderRadius.circular(24),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x121d56d8),
+            blurRadius: 18,
+            offset: Offset(0, 6),
+          ),
+        ],
       ),
-      padding: const EdgeInsets.all(18),
+      padding: const EdgeInsets.all(20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          _ConnectionStatusPill(
+            connected: true,
+            label: 'Connected to $hostLabel · Local Wi-Fi',
+          ),
+          const SizedBox(height: 14),
           Row(
             children: [
-              const Icon(Icons.devices_rounded, color: blue, size: 30),
+              Container(
+                width: 46,
+                height: 46,
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: const Color(0xffd7e5ff)),
+                ),
+                child: const Icon(Icons.devices_rounded, color: blue, size: 26),
+              ),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      peerTitle ?? 'Connected host',
+                      hostLabel,
                       style: const TextStyle(
                         fontSize: 17,
                         fontWeight: FontWeight.w700,
@@ -385,7 +501,7 @@ class Dashboard extends StatelessWidget {
                     Text(
                       devices.isEmpty
                           ? 'Connected'
-                          : 'Connected · ${devices.join(', ')}',
+                          : 'In session · ${devices.join(', ')}',
                       style: const TextStyle(
                         color: Color(0xff087458),
                         fontWeight: FontWeight.w500,
@@ -420,9 +536,81 @@ class Dashboard extends StatelessWidget {
 
   Widget _connection(BuildContext context) {
     final hasQr = qrUrl != null && qrUrl!.isNotEmpty;
+    final disableMotion = MediaQuery.disableAnimationsOf(context);
+    final peerSummary = devices.length == 1
+        ? 'Connected to ${devices.first} · Local Wi-Fi'
+        : 'Connected to ${devices.length} devices · Local Wi-Fi';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        AnimatedSwitcher(
+          duration: Duration(milliseconds: disableMotion ? 0 : 280),
+          switchInCurve: Curves.easeOutBack,
+          switchOutCurve: Curves.easeInCubic,
+          transitionBuilder: (child, anim) => FadeTransition(
+            opacity: anim,
+            child: ScaleTransition(
+              scale: Tween<double>(begin: 0.94, end: 1.0).animate(anim),
+              child: child,
+            ),
+          ),
+          child: devices.isEmpty
+              ? Container(
+                  key: const ValueKey('waiting-radar'),
+                  margin: const EdgeInsets.only(bottom: 14),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 14,
+                  ),
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [Color(0xfff4f8ff), Color(0xffe9f1ff)],
+                    ),
+                    border: Border.all(color: const Color(0xffd2e2ff)),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: const Row(
+                    children: [
+                      _RadarPulse(
+                        size: 46,
+                        icon: Icons.devices_rounded,
+                        iconSize: 22,
+                      ),
+                      SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Waiting for a device…',
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
+                                color: ink,
+                              ),
+                            ),
+                            SizedBox(height: 2),
+                            Text(
+                              'Local Wi-Fi · Scan QR or enter code below',
+                              style: TextStyle(fontSize: 13, color: muted),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+              : Padding(
+                  key: ValueKey('connected-pill-${devices.length}'),
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: _ConnectionStatusPill(
+                    connected: true,
+                    label: peerSummary,
+                  ),
+                ),
+        ),
         if (devices.isNotEmpty) ...[
           _FadeSlideIn(
             key: ValueKey('connected-${devices.length}'),
@@ -804,12 +992,52 @@ class Dashboard extends StatelessWidget {
     if (connectedDevices.length < 2) {
       groups.removeWhere((_, group) => group.isEmpty);
     }
+    final receivableCount = files
+        .where(
+          (f) =>
+              f['isOwn'] != true &&
+              !f.containsKey('verifiedBytes') &&
+              f['failed'] != true,
+        )
+        .length;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Row(
           children: [
             const Expanded(child: Text('Transfers', style: title)),
+            if (receivableCount >= 2 && saveAll != null) ...[
+              FilledButton.tonalIcon(
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size(0, 36),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 6,
+                  ),
+                  backgroundColor: const Color(0xffeaf2ff),
+                  foregroundColor: blue,
+                  textStyle: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                ),
+                onPressed: savingAll ? null : saveAll,
+                icon: savingAll
+                    ? const SizedBox.square(
+                        dimension: 14,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: blue,
+                        ),
+                      )
+                    : const Icon(Icons.download_rounded, size: 17),
+                label: Text(savingAll ? 'Saving…' : 'Save all'),
+              ),
+              const SizedBox(width: 8),
+            ],
             if (files.isNotEmpty)
               Container(
                 padding: const EdgeInsets.symmetric(
@@ -985,6 +1213,8 @@ class Dashboard extends StatelessWidget {
                                   bytes,
                                   file['size'] as int,
                                   file['waiting'] == true,
+                                  bytesPerSec:
+                                      (file['bytesPerSec'] as num?)?.toDouble(),
                                 )
                               else if (file['size'] case final int bytes)
                                 Text(fileSize(bytes), style: body),
@@ -1034,26 +1264,47 @@ class Dashboard extends StatelessWidget {
 }
 
 class _Incoming extends StatelessWidget {
-  const _Incoming(this.bytes, this.size, this.waiting);
+  const _Incoming(this.bytes, this.size, this.waiting, {this.bytesPerSec});
   final int bytes, size;
   final bool waiting;
+  final double? bytesPerSec;
 
   @override
   Widget build(BuildContext context) {
     final progress = (size == 0 ? 1.0 : bytes / size).clamp(0.0, 1.0);
     final disableMotion = MediaQuery.disableAnimationsOf(context);
+    final speed = bytesPerSec ?? 0;
+    final showSpeed = !waiting && bytes < size && speed > 0;
+    final etaSeconds = showSpeed ? ((size - bytes) / speed).ceil() : 0;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          bytes == size
-              ? 'Verifying file…'
-              : '${(progress * 100).floor()}% received${waiting ? ' · Waiting' : ''}',
-          style: const TextStyle(
-            fontSize: 13,
-            fontWeight: FontWeight.w600,
-            color: blue,
-          ),
+        Wrap(
+          spacing: 8,
+          runSpacing: 2,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(
+              bytes == size
+                  ? 'Verifying file…'
+                  : '${(progress * 100).floor()}% received${waiting ? ' · Waiting' : ''}',
+              style: const TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: blue,
+              ),
+            ),
+            if (showSpeed)
+              Text(
+                '${formatSpeed(speed)} · ${formatEta(etaSeconds)}',
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: muted,
+                  fontFeatures: [FontFeature.tabularFigures()],
+                ),
+              ),
+          ],
         ),
         const SizedBox(height: 6),
         TweenAnimationBuilder<double>(
@@ -1235,6 +1486,166 @@ class _TapScaleState extends State<_TapScale> {
           if (_pressed != active) setState(() => _pressed = active);
         },
         child: widget.child,
+      ),
+    );
+  }
+}
+
+class _ConnectionStatusPill extends StatelessWidget {
+  const _ConnectionStatusPill({required this.connected, required this.label});
+  final bool connected;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+      decoration: BoxDecoration(
+        color: connected ? const Color(0xffe7f9f2) : const Color(0xffedf4ff),
+        border: Border.all(
+          color: connected ? const Color(0xffb8ebd7) : const Color(0xffcfe0ff),
+        ),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 9,
+            height: 9,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: connected ? const Color(0xff10b77f) : blue,
+              boxShadow: [
+                BoxShadow(
+                  color: (connected ? const Color(0xff10b77f) : blue)
+                      .withValues(alpha: 0.35),
+                  blurRadius: 6,
+                  spreadRadius: 2,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 9),
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: connected ? const Color(0xff07684e) : blue,
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Subtle expanding concentric radar rings around an icon.
+/// Uses finite pulses re-triggered on a timer so widget tests using
+/// `pumpAndSettle()` finish cleanly while live sessions pulse rhythmically.
+class _RadarPulse extends StatefulWidget {
+  const _RadarPulse({
+    required this.size,
+    required this.icon,
+    required this.iconSize,
+  });
+  final double size;
+  final IconData icon;
+  final double iconSize;
+
+  @override
+  State<_RadarPulse> createState() => _RadarPulseState();
+}
+
+class _RadarPulseState extends State<_RadarPulse>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1350),
+  );
+  Timer? _timer;
+  bool _started = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final reduced = MediaQuery.disableAnimationsOf(context);
+    if (reduced) {
+      _timer?.cancel();
+      _timer = null;
+      _controller.stop();
+      _controller.value = 0;
+      _started = false;
+    } else if (!_started) {
+      _started = true;
+      unawaited(_controller.forward(from: 0));
+      _timer = Timer.periodic(const Duration(milliseconds: 2400), (_) {
+        if (mounted) unawaited(_controller.forward(from: 0));
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = widget.size;
+    return SizedBox(
+      width: s,
+      height: s,
+      child: AnimatedBuilder(
+        animation: _controller,
+        builder: (context, child) {
+          final t = _controller.value;
+          Widget ring(double phase) {
+            final p = (t - phase).clamp(0.0, 1.0);
+            if (p <= 0 || p >= 1) return const SizedBox.shrink();
+            return Transform.scale(
+              scale: 0.65 + p * 0.75,
+              child: Opacity(
+                opacity: (1 - p) * 0.45,
+                child: Container(
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    border: Border.all(color: blue, width: 1.8),
+                  ),
+                ),
+              ),
+            );
+          }
+
+          return Stack(
+            alignment: Alignment.center,
+            children: [ring(0.0), ring(0.28), child!],
+          );
+        },
+        child: Container(
+          width: s * 0.72,
+          height: s * 0.72,
+          decoration: BoxDecoration(
+            color: Colors.white,
+            shape: BoxShape.circle,
+            border: Border.all(color: const Color(0xffcfe0ff)),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x141d56d8),
+                blurRadius: 8,
+                offset: Offset(0, 2),
+              ),
+            ],
+          ),
+          child: Icon(widget.icon, color: blue, size: widget.iconSize),
+        ),
       ),
     );
   }

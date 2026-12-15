@@ -11,6 +11,23 @@ String fileSize(int bytes) {
   return '${(bytes / 1073741824).toStringAsFixed(1)} GiB';
 }
 
+String formatSpeed(double bytesPerSec) {
+  if (bytesPerSec <= 0) return '';
+  if (bytesPerSec < 1024) return '${bytesPerSec.round()} B/s';
+  if (bytesPerSec < 1048576) {
+    return '${(bytesPerSec / 1024).toStringAsFixed(1)} KiB/s';
+  }
+  return '${(bytesPerSec / 1048576).toStringAsFixed(1)} MiB/s';
+}
+
+String formatEta(int seconds) {
+  if (seconds <= 0) return 'Done';
+  if (seconds < 60) return '${seconds}s left';
+  final mins = seconds ~/ 60;
+  final secs = seconds % 60;
+  return secs == 0 ? '${mins}m left' : '${mins}m ${secs}s left';
+}
+
 class FileGlyph extends StatelessWidget {
   const FileGlyph(this.name, {super.key});
   final String name;
@@ -21,14 +38,31 @@ class FileGlyph extends StatelessWidget {
       'jpg' ||
       'jpeg' ||
       'webp' ||
+      'gif' ||
+      'svg' ||
+      'avif' ||
       'heic' => (Icons.image_outlined, const Color(0xff00836e)),
       'mp4' ||
       'mkv' ||
-      'mov' => (Icons.movie_outlined, const Color(0xff7546cc)),
+      'mov' ||
+      'webm' ||
+      'avi' => (Icons.movie_outlined, const Color(0xff7546cc)),
+      'mp3' ||
+      'wav' ||
+      'm4a' ||
+      'aac' ||
+      'flac' => (Icons.audiotrack_rounded, const Color(0xffc04997)),
       'zip' ||
       '7z' ||
+      'tar' ||
+      'gz' ||
       'rar' => (Icons.folder_zip_outlined, const Color(0xffa35b06)),
       'pdf' => (Icons.picture_as_pdf_outlined, const Color(0xffc03935)),
+      'doc' ||
+      'docx' ||
+      'txt' ||
+      'md' ||
+      'rtf' => (Icons.description_outlined, const Color(0xff2362d1)),
       _ => (Icons.insert_drive_file_outlined, blue),
     };
     return Container(
@@ -171,11 +205,15 @@ class SendProgress extends StatelessWidget {
     required this.index,
     required this.fraction,
     required this.cancel,
+    this.bytesPerSec = 0,
+    this.remainingSeconds,
   });
   final List<String> names;
   final int index;
   final double fraction;
   final VoidCallback cancel;
+  final double bytesPerSec;
+  final int? remainingSeconds;
 
   @override
   Widget build(BuildContext context) {
@@ -280,6 +318,21 @@ class SendProgress extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 6),
+          if (bytesPerSec > 0)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Text(
+                remainingSeconds != null && remainingSeconds! > 0
+                    ? '${formatSpeed(bytesPerSec)} · ${formatEta(remainingSeconds!)}'
+                    : formatSpeed(bytesPerSec),
+                style: const TextStyle(
+                  color: blue,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  fontFeatures: [FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
           TweenAnimationBuilder<double>(
             tween: Tween(begin: 0, end: overall),
             duration: Duration(milliseconds: reduced ? 0 : 280),

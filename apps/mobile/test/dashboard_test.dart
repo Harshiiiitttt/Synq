@@ -219,4 +219,77 @@ void main() {
       );
     },
   );
+
+  testWidgets(
+    'Dashboard shows waiting radar, connected pill, speed/ETA, and Save all',
+    (tester) async {
+      var savedAll = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Dashboard(
+            address: 'https://192.168.1.50:54321',
+            pin: '654321',
+            devices: const [],
+            files: const [],
+            busy: false,
+            start: () {},
+            stop: () {},
+            send: () {},
+            renew: () {},
+            open: (_) {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Waiting for a device…'), findsOneWidget);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Dashboard(
+            address: 'https://192.168.1.50:54321',
+            pin: '',
+            devices: const ['Harsh MacBook'],
+            files: const [
+              {
+                'id': '1',
+                'name': 'photo-1.jpg',
+                'isOwn': false,
+                'sender': 'Harsh MacBook',
+                'size': 2048,
+              },
+              {
+                'id': '2',
+                'name': 'photo-2.jpg',
+                'isOwn': false,
+                'sender': 'Harsh MacBook',
+                'size': 4096,
+              },
+              {
+                'id': '3',
+                'name': 'video.mov',
+                'isOwn': false,
+                'sender': 'Harsh MacBook',
+                'verifiedBytes': 1024 * 1024,
+                'size': 4 * 1024 * 1024,
+                'bytesPerSec': 1024 * 1024.0,
+              },
+            ],
+            busy: false,
+            saveAll: () => savedAll = true,
+            start: () {},
+            stop: () {},
+            send: () {},
+            renew: () {},
+            open: (_) {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Connected to Harsh MacBook · Local Wi-Fi'), findsOneWidget);
+      expect(find.text('1.0 MiB/s · 3s left'), findsOneWidget);
+      expect(find.text('Save all'), findsOneWidget);
+      await tester.tap(find.text('Save all'));
+      expect(savedAll, isTrue);
+    },
+  );
 }

@@ -155,9 +155,10 @@ void main() {
         bytes.sublist(200, 271),
       );
       expect(await call('GET', path), bytes);
-      final copy = host.fileFor(shared['id']);
+      final sharedFile = host.fileFor(shared['id']);
+      expect(sharedFile.path, source.path);
       await host.close();
-      expect(await copy.exists(), isFalse);
+      expect(() => host.fileFor(shared['id']), throwsException);
       expect(await source.exists(), isTrue);
     },
   );

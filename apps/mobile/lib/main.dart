@@ -88,10 +88,76 @@ class _PhoneSessionState extends State<PhoneSession> {
   Timer? timer;
   String? error;
   bool busy = false;
+  bool savingAll = false;
   double progress = 0;
+  double sendBytesPerSec = 0;
+  int? sendRemainingSeconds;
   List<String> queue = [];
   int current = 0;
   bool cancelled = false;
+
+  Future<void> _clearPickerTempFiles() async {
+    if (!Platform.isAndroid) return;
+    try {
+      await FilePicker.clearTemporaryFiles();
+    } on PlatformException {
+      // The Android cache can also be reclaimed by the system.
+    }
+  }
+
+  String _describeShareError(Object err) {
+    if (err is FileSystemException) {
+      final code = err.osError?.errorCode;
+      final msg = '${err.message} ${err.osError?.message ?? ''}'.toLowerCase();
+      if (code == 28 || code == 112 || msg.contains('no space')) {
+        return 'Phone storage is full. Free up space on this phone and try again.';
+      }
+      return 'Could not read the selected file on this phone.';
+    }
+    if (err is PeerClientException) {
+      if (err.statusCode == 507) {
+        return 'The receiving device does not have enough free storage.';
+      }
+      if (err.message.isNotEmpty) return err.message;
+    }
+    if (err is SocketException || err is TimeoutException) {
+      return 'Connection lost. Check that both devices are on the same Wi-Fi.';
+    }
+    if (err is PlatformException) {
+      final msg = '${err.code} ${err.message ?? ''}'.toLowerCase();
+      if (msg.contains('space') || msg.contains('storage') || msg.contains('enospc')) {
+        return 'Phone storage is full. Free up space on this phone and try again.';
+      }
+    }
+    final text = err.toString().trim();
+    if (text.isNotEmpty && !text.startsWith('Instance of') && text.length < 140) {
+      return text;
+    }
+    return 'Could not share. Check your Wi-Fi connection and file size.';
+  }
+
+  String _mimeTypeFor(String name) {
+    return switch (name.split('.').last.toLowerCase()) {
+      'png' => 'image/png',
+      'jpg' || 'jpeg' => 'image/jpeg',
+      'webp' => 'image/webp',
+      'gif' => 'image/gif',
+      'heic' => 'image/heic',
+      'svg' => 'image/svg+xml',
+      'mp4' => 'video/mp4',
+      'mov' => 'video/quicktime',
+      'mkv' => 'video/x-matroska',
+      'webm' => 'video/webm',
+      'mp3' => 'audio/mpeg',
+      'wav' => 'audio/wav',
+      'm4a' => 'audio/mp4',
+      'pdf' => 'application/pdf',
+      'txt' || 'md' => 'text/plain',
+      'zip' => 'application/zip',
+      'json' => 'application/json',
+      _ => 'application/octet-stream',
+    };
+  }
 
   @override
   void initState() {
@@ -138,6 +204,7 @@ class _PhoneSessionState extends State<PhoneSession> {
         await staleSessions.delete(recursive: true);
       }
     } catch (_) {}
+    await _clearPickerTempFiles();
     final store = await TrustStore.open(
       file: File('${baseDir.path}${Platform.pathSeparator}synq_trust.json'),
     );
@@ -279,6 +346,7 @@ class _PhoneSessionState extends State<PhoneSession> {
               .where((device) => announced.add(device.key))
               .toList();
           if (added.isNotEmpty) {
+            unawaited(HapticFeedback.lightImpact());
             notify('${added.first.value} connected');
           }
           last = signature;
@@ -303,6 +371,7 @@ class _PhoneSessionState extends State<PhoneSession> {
       client = peer;
       error = null;
     });
+    unawaited(HapticFeedback.lightImpact());
     notify('Connected to ${peer.hostName}');
     var failures = 0;
     timer = Timer.periodic(const Duration(seconds: 2), (_) async {
@@ -701,6 +770,7 @@ class _PhoneSessionState extends State<PhoneSession> {
     } catch (_) {
       notify('Could not finish cleaning temporary files.');
     } finally {
+      await _clearPickerTempFiles();
       await _stopBackgroundSharing();
       if (mounted) setState(() => busy = false);
     }
@@ -725,14 +795,19 @@ class _PhoneSessionState extends State<PhoneSession> {
         queue = [for (final file in batch) file.name];
         current = 0;
         progress = 0;
+        sendBytesPerSec = 0;
+        sendRemainingSeconds = null;
       });
       final failed = <String>[];
+      String? firstError;
       int sent = 0;
       for (final (index, item) in batch.indexed) {
         if (!mounted || cancelled) break;
         setState(() {
           current = index;
           progress = 0;
+          sendBytesPerSec = 0;
+          sendRemainingSeconds = null;
         });
         if (server != null && server.devices.isEmpty) {
           notify('Device disconnected. $sent of ${batch.length} shared.');
@@ -744,10 +819,20 @@ class _PhoneSessionState extends State<PhoneSession> {
           final file = File(path);
           final size = await file.length();
           final clock = Stopwatch()..start();
+          final totalClock = Stopwatch()..start();
           void onProgress(int copied) {
-            if (!mounted || clock.elapsedMilliseconds < 70 || size == 0) return;
+            if (!mounted || clock.elapsedMilliseconds < 120 || size == 0) return;
             clock.reset();
-            setState(() => progress = (copied / size).clamp(0, 1).toDouble());
+            final elapsedSec = totalClock.elapsedMilliseconds / 1000.0;
+            final speed = elapsedSec > 0.05 ? copied / elapsedSec : 0.0;
+            final eta = speed > 0 && copied < size
+                ? ((size - copied) / speed).ceil()
+                : null;
+            setState(() {
+              progress = (copied / size).clamp(0, 1).toDouble();
+              sendBytesPerSec = speed;
+              sendRemainingSeconds = eta;
+            });
           }
 
           if (server != null) {
@@ -767,19 +852,29 @@ class _PhoneSessionState extends State<PhoneSession> {
             await peer.refresh();
           }
           sent++;
-          if (mounted) setState(() => progress = 1);
-        } catch (_) {
-          if (!cancelled) failed.add(item.name);
+          if (mounted) {
+            setState(() {
+              progress = 1;
+              sendRemainingSeconds = 0;
+            });
+          }
+        } catch (err) {
+          if (!cancelled) {
+            failed.add(item.name);
+            firstError ??= _describeShareError(err);
+          }
         }
       }
       if (!mounted) return;
       if (cancelled) {
         notify('Cancelled. $sent of ${batch.length} shared.');
       } else if (failed.isNotEmpty) {
-        notify(
-          '$sent of ${batch.length} shared. Failed to share ${failed.first}${failed.length > 1 ? ' and ${failed.length - 1} more' : ''}.',
-        );
+        final summary = sent == 0 && batch.length == 1 && firstError != null
+            ? firstError
+            : '$sent of ${batch.length} shared. Failed: ${failed.first}${failed.length > 1 ? ' and ${failed.length - 1} more' : ''}${firstError != null ? ' — $firstError' : ''}';
+        notify(summary);
       } else {
+        unawaited(HapticFeedback.lightImpact());
         if (!MediaQuery.disableAnimationsOf(context)) {
           await Future<void>.delayed(const Duration(milliseconds: 420));
         }
@@ -789,22 +884,20 @@ class _PhoneSessionState extends State<PhoneSession> {
               : '$sent files ready to download.',
         );
       }
-    } catch (_) {
-      notify(
-        'Could not share. Check the connection, available space and file size.',
-      );
+    } catch (err) {
+      notify(_describeShareError(err));
     } finally {
-      if (Platform.isAndroid) {
-        try {
-          await FilePicker.clearTemporaryFiles();
-        } on PlatformException {
-          // The Android cache can also be reclaimed by the system.
-        }
+      // Keep picked cache files alive while this phone is hosting, since
+      // PhoneHost.share() streams directly from them without duplicating.
+      if (host == null) {
+        await _clearPickerTempFiles();
       }
       if (mounted) {
         setState(() {
           busy = false;
           progress = 0;
+          sendBytesPerSec = 0;
+          sendRemainingSeconds = null;
           queue = [];
         });
       }
@@ -833,7 +926,10 @@ class _PhoneSessionState extends State<PhoneSession> {
                     localOnly: true,
                   ),
                 );
-                if (path != null) notify('File saved.');
+                if (path != null) {
+                  unawaited(HapticFeedback.lightImpact());
+                  notify('File saved.');
+                }
               },
       );
     } else if (peer != null) {
@@ -856,7 +952,10 @@ class _PhoneSessionState extends State<PhoneSession> {
                       localOnly: true,
                     ),
                   );
-                  if (path != null) notify('File saved.');
+                  if (path != null) {
+                  unawaited(HapticFeedback.lightImpact());
+                  notify('File saved.');
+                }
                 } finally {
                   try {
                     await tempFile.parent.delete(recursive: true);
@@ -864,6 +963,96 @@ class _PhoneSessionState extends State<PhoneSession> {
                 }
               },
       );
+    }
+  }
+
+  Future<void> saveAll() async {
+    final server = host;
+    final peer = client;
+    if ((server == null && peer == null) || savingAll) return;
+    final allFiles = server != null ? server.files : [...?peer?.files];
+    final receivable = [
+      for (final file in allFiles)
+        if (file['isOwn'] != true &&
+            !file.containsKey('verifiedBytes') &&
+            file['failed'] != true)
+          file,
+    ];
+    if (receivable.isEmpty) return;
+
+    setState(() => savingAll = true);
+    int saved = 0;
+    try {
+      DirectoryLocation? folder;
+      bool canPickFolder = false;
+      try {
+        canPickFolder = await FlutterFileDialog.isPickDirectorySupported();
+      } catch (_) {
+        canPickFolder = false;
+      }
+      if (canPickFolder) {
+        folder = await FlutterFileDialog.pickDirectory();
+        if (folder == null || !mounted) return;
+      }
+
+      const maxInMemoryBytes = 64 * 1024 * 1024;
+      for (final file in receivable) {
+        if (!mounted) break;
+        final id = file['id'] as String;
+        final name = file['name'] as String;
+        File? tempToDelete;
+        try {
+          File source;
+          if (server != null) {
+            source = server.fileFor(id);
+          } else {
+            source = await peer!.downloadToTemp(id, name);
+            tempToDelete = source;
+          }
+          final size = await source.length();
+          if (folder != null && size <= maxInMemoryBytes) {
+            final bytes = await source.readAsBytes();
+            final savedPath = await FlutterFileDialog.saveFileToDirectory(
+              directory: folder,
+              data: bytes,
+              fileName: name,
+              mimeType: _mimeTypeFor(name),
+              replace: false,
+            );
+            if (savedPath != null) saved++;
+          } else {
+            final savedPath = await FlutterFileDialog.saveFile(
+              params: SaveFileDialogParams(
+                sourceFilePath: source.path,
+                fileName: name,
+                localOnly: true,
+              ),
+            );
+            if (savedPath != null) saved++;
+          }
+        } catch (_) {
+          // Continue saving remaining files in the batch.
+        } finally {
+          if (tempToDelete != null) {
+            try {
+              await tempToDelete.parent.delete(recursive: true);
+            } catch (_) {}
+          }
+        }
+      }
+      if (!mounted) return;
+      if (saved == receivable.length) {
+        unawaited(HapticFeedback.lightImpact());
+        notify(saved == 1 ? 'Saved 1 file.' : 'Saved all $saved files.');
+      } else if (saved > 0) {
+        notify('Saved $saved of ${receivable.length} files.');
+      } else {
+        notify('Could not save files. Check free storage on this phone.');
+      }
+    } catch (err) {
+      if (mounted) notify(_describeShareError(err));
+    } finally {
+      if (mounted) setState(() => savingAll = false);
     }
   }
 
@@ -913,8 +1102,12 @@ class _PhoneSessionState extends State<PhoneSession> {
                 names: queue,
                 index: current,
                 fraction: progress,
+                bytesPerSec: sendBytesPerSec,
+                remainingSeconds: sendRemainingSeconds,
                 cancel: () => cancelled = true,
               ),
+        savingAll: savingAll,
+        saveAll: saveAll,
         error: error,
         start: start,
         stop: stop,

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { progressBytes, type QueueItem } from "../use-transfer-queue";
+import { formatBytes } from "./smart-transfer";
 import "./handoff.css";
 
 export function useHandoff(items: QueueItem[]) {
@@ -27,9 +28,14 @@ export function Handoff({ item }: { item: QueueItem }) {
     preparing: "Preparing file", sending: "Sending", verifying: "Verifying file",
     paused: "Transfer paused", sent: "File shared",
   }[phase];
+  const remainingSec = phase === "sending" && item.speed > 0
+    ? Math.ceil((item.size - item.loaded) / item.speed) : 0;
   return <div className="handoff" data-phase={phase}>
     <h1><span role="status">{title}</span>{(item.stage === "preparing" || phase === "sending") && <span> {Math.floor(progress * 100)}%</span>}</h1>
     <p dir="auto" title={item.name}>{item.name}</p>
+    {phase === "sending" && item.speed > 0 && <small className="handoff-speed">
+      {formatBytes(item.speed)}/s{remainingSec > 0 ? ` · ${remainingSec}s left` : ""}
+    </small>}
     <div key={phase} aria-hidden="true" className="handoff-progress" style={{ transform: `scaleX(${progress})` }} />
   </div>;
 }

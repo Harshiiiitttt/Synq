@@ -143,6 +143,8 @@ class _Entry {
   final _Stats? stats;
   int offset = 0;
   bool failed = false;
+  // True when [file] belongs to the user, not to this session's folder.
+  bool borrowed = false;
   bool get waiting =>
       offset < size && stats != null && stats!.interval.elapsed.inSeconds >= 8;
   _Entry(
@@ -283,6 +285,8 @@ class PhoneHost {
           'verifiedBytes': entry.offset,
           'failed': entry.failed,
           'waiting': entry.waiting,
+          if (entry.stats != null && entry.stats!.samples.isNotEmpty)
+            'bytesPerSec': entry.stats!.samples.last,
         },
   ];
 
@@ -367,8 +371,9 @@ class PhoneHost {
     String name,
     int size,
     String hash,
-    _Stats? stats,
-  ) async {
+    _Stats? stats, {
+    File? source,
+  }) async {
     if (size < 0 || size > _maxBytes) {
       throw _Problem(413, 'Files are limited to 8 GiB.');
     }
@@ -377,6 +382,12 @@ class PhoneHost {
         all.length >= 256 ||
         all.fold<int>(size, (n, e) => n + e.size) > 2 * _maxBytes) {
       throw _Problem(409, 'Session storage is full.');
+    }
+    if (source != null) {
+      // Files shared from this phone are served from where they already are,
+      // so a full second copy never has to fit in the phone's free space.
+      return _pending[id] = _Entry(id, owner, name, source, size, hash, stats)
+        ..borrowed = true;
     }
     if (!await _directory.exists()) {
       await _directory.create(recursive: true);
@@ -418,25 +429,27 @@ class PhoneHost {
       if (_online.isEmpty) {
         throw _Problem(412, 'Pair a computer before sharing.');
       }
-      final entry = await _reserve(id, _phone, name, size, '', null);
+      final entry = await _reserve(
+        id,
+        _phone,
+        name,
+        size,
+        '',
+        null,
+        source: file,
+      );
       try {
-        final output = await entry.file.open(mode: FileMode.write);
-        try {
-          final stream = file.openRead().asyncMap((bytes) async {
-            if (cancelled?.call() == true) throw _Problem(409, 'Cancelled.');
-            if (_closed || entry.offset + bytes.length > size) {
-              throw _Problem(409, 'The session ended or the file changed.');
-            }
-            await output.writeFrom(bytes);
-            entry.offset += bytes.length;
-            onProgress(entry.offset);
-            return bytes;
-          });
-          entry.hash = (await sha256.bind(stream).single).toString();
-          await output.flush();
-        } finally {
-          await output.close();
-        }
+        // Only read the file to fingerprint it. Downloads stream from it later.
+        final stream = file.openRead().map((bytes) {
+          if (cancelled?.call() == true) throw _Problem(409, 'Cancelled.');
+          if (_closed || entry.offset + bytes.length > size) {
+            throw _Problem(409, 'The session ended or the file changed.');
+          }
+          entry.offset += bytes.length;
+          onProgress(entry.offset);
+          return bytes;
+        });
+        entry.hash = (await sha256.bind(stream).single).toString();
         if (cancelled?.call() == true) throw _Problem(409, 'Cancelled.');
         if (entry.offset != size) throw _Problem(409, 'The file changed.');
         if (_closed || _online.isEmpty) {
@@ -444,7 +457,7 @@ class PhoneHost {
         }
         _publish(entry);
       } finally {
-        if (_pending.remove(id) != null) await entry.file.delete();
+        _pending.remove(id);
       }
     });
   }
@@ -828,6 +841,17 @@ class PhoneHost {
         'Content-Range',
         'bytes $start-${end - 1}/${entry.size}',
       );
+    }
+    if (entry.borrowed) {
+      var length = -1;
+      try {
+        length = await entry.file.length();
+      } on FileSystemException {
+        // Reported below.
+      }
+      if (length != entry.size) {
+        throw _Problem(410, 'The phone no longer has this file. Share it again.');
+      }
     }
     response.contentLength = end - start;
     if (end > start) await response.addStream(entry.file.openRead(start, end));
