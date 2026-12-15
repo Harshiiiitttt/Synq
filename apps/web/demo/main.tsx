@@ -5,6 +5,7 @@ import {
   QrCode, RefreshCcw, ScanLine, ShieldCheck, Smartphone, Tablet, Terminal, Wifi,
 } from "lucide-react";
 import { buttonVariants } from "../src/components/ui/button";
+import { PairingQr } from "../src/components/pairing-qr";
 import "../src/styles.css";
 import { SampleTransfer } from "./sample-transfer";
 import "./site.css";
@@ -50,15 +51,52 @@ function useReveal() {
   }, []);
 }
 
-function useScrolled() {
+function useNavigation() {
   const [scrolled, setScrolled] = useState(false);
+  const [active, setActive] = useState("");
   useEffect(() => {
-    const update = () => setScrolled(window.scrollY > 8);
+    const features = document.getElementById("features")!;
+    const setup = document.getElementById("setup")!;
+    const update = () => {
+      const marker = window.innerHeight * .36;
+      const atEnd = window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2;
+      setScrolled(window.scrollY > 8);
+      if (setup.getBoundingClientRect().top <= marker || atEnd) setActive("setup");
+      else if (features.getBoundingClientRect().top <= marker) setActive("features");
+      else setActive("");
+    };
     update();
     window.addEventListener("scroll", update, { passive: true });
-    return () => window.removeEventListener("scroll", update);
+    window.addEventListener("resize", update);
+    const observer = new ResizeObserver(update);
+    observer.observe(document.body);
+    return () => {
+      window.removeEventListener("scroll", update);
+      window.removeEventListener("resize", update);
+      observer.disconnect();
+    };
   }, []);
-  return scrolled;
+  return { scrolled, active };
+}
+
+function PairingPreview({ pc }: { pc: boolean }) {
+  return <figure className="pair-preview" aria-live="polite">
+    <div className="pair-card" key={String(pc)}>
+      <div className="pair-title">
+        {pc ? <Laptop size={19} /> : <Smartphone size={19} />}
+        {pc ? "Pair a phone" : "Pair a computer"}
+      </div>
+      {pc ? <div className="scan-example" aria-hidden="true">
+        <PairingQr url="Synq pairing example" />
+      </div> : <>
+        <span className="example-address">https://192.168.1.50:54321</span>
+        <div className="example-code" aria-label="Example code 096 808">
+          {"096808".split("").map((digit, index) => <span key={index}>{digit}</span>)}
+        </div>
+      </>}
+      <figcaption>{pc ? "Example QR shown on your PC" : "Example code shown on your phone"}</figcaption>
+    </div>
+  </figure>;
 }
 
 function spotlight(event: PointerEvent<HTMLUListElement>) {
@@ -71,7 +109,7 @@ function spotlight(event: PointerEvent<HTMLUListElement>) {
 
 function Site() {
   const [pc, setPc] = useState(false);
-  const scrolled = useScrolled();
+  const { scrolled, active } = useNavigation();
   useReveal();
 
   return <>
@@ -84,9 +122,11 @@ function Site() {
           <img src="/plane.svg" width="32" height="25" alt="Synq" className="nav-logo" />
         </a>
         <nav>
-          <a className="nav-extra" href="#features">Features</a>
-          <a href="#setup">How it works</a>
-          <a href={repo}><Github size={17} /> GitHub <ArrowUpRight size={14} /></a>
+          <div className="nav-sections" data-active={active}>
+            <a href="#features" aria-current={active === "features" ? "location" : undefined}>Features</a>
+            <a href="#setup" aria-current={active === "setup" ? "location" : undefined}>How it works</a>
+          </div>
+          <a href={repo} aria-label="GitHub"><Github size={17} /><span>GitHub</span><ArrowUpRight size={14} /></a>
         </nav>
       </div>
     </header>
@@ -155,7 +195,7 @@ function Site() {
               <button aria-pressed={pc} onClick={() => setPc(true)}><Laptop />Computer</button>
             </div>
           </div>
-          <div data-reveal style={delay(1)}>
+          <div className="setup-body" data-reveal style={delay(1)}>
             <ol key={String(pc)}>
               <li>
                 <Wifi aria-hidden="true" />
@@ -175,6 +215,7 @@ function Site() {
                 <p>Select <strong>Choose files</strong> on either device. Download them from <strong>Transfers</strong> before ending the session.</p>
               </li>
             </ol>
+            <PairingPreview pc={pc} />
           </div>
         </div>
       </section>
