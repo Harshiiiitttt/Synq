@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import { Activity, CheckCircle2, Download, LoaderCircle } from "lucide-react";
 import { ApiError, request, type SharedFile, type UploadStats } from "../api";
-import type { QueueItem } from "../use-transfer-queue";
+import { progressBytes, type QueueItem } from "../use-transfer-queue";
 import { Modal } from "./session-tools";
 import { Button, buttonVariants } from "./ui/button";
 import "./smart-transfer.css";
+import { FilePreview } from "./file-preview";
 
 export function formatBytes(bytes: number) {
   if (bytes < 1024) return Math.round(bytes) + " B";
@@ -53,8 +54,8 @@ function Measurements({ data, bytes, live }: { data: UploadStats; bytes: number;
   </>;
 }
 
-type Props = { file?: SharedFile; item?: QueueItem; close: () => void };
-export function SmartTransfer({ file, item, close }: Props) {
+type Props = { file?: SharedFile; item?: QueueItem; local?: File; close: () => void };
+export function SmartTransfer({ file, item, local, close }: Props) {
   const [remote, setRemote] = useState<UploadStats | "unavailable" | "error">();
   const [retry, setRetry] = useState(0);
   const done = !!file || item?.stage === "sent";
@@ -74,7 +75,8 @@ export function SmartTransfer({ file, item, close }: Props) {
   const { size, name, sha256 } = selected;
   const stats = typeof remote === "object" ? remote : item?.stats;
   const received = file && !file.isOwn;
-  const bytes = done ? size : item?.loaded ?? 0;
+  const bytes = done ? size : item ? progressBytes(item) : 0;
+  const preparing = !done && item?.stage === "preparing";
   const live = !done && item?.stage === "sending";
   return <Modal title="Smart Transfer" close={close}>
     <div className="smart-transfer">
@@ -83,12 +85,17 @@ export function SmartTransfer({ file, item, close }: Props) {
         <strong dir="auto">{name}</strong>
         <p>{formatBytes(size)} · {done ? received ? "From " + (file.sender || "another device") : "Sent by you" : item?.stage}</p>
       </div>
+      {done && <FilePreview name={name} size={size} local={local} url={received ? "/api/files/" + id : undefined} />}
       {!done && item && <>
-        <progress aria-label="Verified bytes" max={size || 1} value={item.stage === "preparing" ? undefined : bytes} />
-        <p>{formatBytes(bytes)} verified{live && item.speed > 0 && bytes < size && " · " + Math.ceil((size - bytes) / item.speed) + "s left"}</p>
+        <div className="phase-progress">
+          <p><span>{formatBytes(bytes)} {preparing ? "checked locally" : "verified"}{live && item.speed > 0 && bytes < size && " · " + Math.ceil((size - bytes) / item.speed) + "s left"}</span>
+            <strong>{Math.floor(bytes * 100 / (size || 1))}%</strong></p>
+          <progress key={item.stage} aria-label={preparing ? "Bytes checked locally" : "Verified bytes"} max={size || 1} value={bytes} />
+        </div>
         {item.detail && <p className="error">{item.detail}</p>}
       </>}
-      {stats ? <Measurements data={stats} bytes={bytes} live={live} />
+      {preparing ? <p>Synq is calculating the SHA-256 checksum. Sending starts automatically after this check.</p>
+        : stats ? <Measurements data={stats} bytes={bytes} live={live} />
         : remote === "error" ? <Button onClick={() => { setRemote(undefined); setRetry(n => n + 1); }}>Retry loading statistics</Button>
         : remote === "unavailable" ? <p>Upload measurements aren’t available for this file.</p>
         : <LoaderCircle className="spinner" aria-label="Loading statistics" />}

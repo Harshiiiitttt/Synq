@@ -1,6 +1,70 @@
 import { expect, test } from "@playwright/test";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { zipSync, strToU8 } from "fflate";
+
+test("local checksum progress switches to host-confirmed bytes in the same dialog", async ({ page }) => {
+  const mib = 1024 ** 2;
+  const send = Promise.withResolvers();
+  await page.addInitScript(() => {
+    const read = Blob.prototype.arrayBuffer;
+    let reads = 0;
+    Blob.prototype.arrayBuffer = async function () {
+      if (this.size === 1048576 && ++reads === 2) await new Promise(resolve => { window.finishCheck = resolve; });
+      return read.call(this);
+    };
+  });
+  await page.route("**/api/**", async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/session") return route.fulfill({ json: {
+      role: "host", resumableUploads:true, connectedDevices: 1, devices: [{id:"a", name:"Otter", role:"guest"}],
+    } });
+    if (path.endsWith("/chunk")) await send.promise;
+    return route.fulfill({ json: path.startsWith("/api/transfers/") ? {offset:0, complete:false} : [] });
+  });
+  await page.goto("http://127.0.0.1:4173");
+  await expect(page.locator(".connections li")).toHaveCount(1);
+  await page.locator("input[type=file]").setInputFiles({
+    name: "clip.mkv", mimeType: "video/x-matroska", buffer: Buffer.alloc(5 * mib),
+  });
+  await expect(page.locator(".handoff h1")).toContainText("20%");
+  await expect(page.locator(".queue progress")).toHaveJSProperty("value", mib);
+  await page.locator(".queue .file-trigger").click();
+  await expect(page.getByLabel("Bytes checked locally")).toHaveJSProperty("value", mib);
+  await page.evaluate(() => window.finishCheck());
+  await expect(page.getByLabel("Verified bytes")).toHaveJSProperty("value", 0);
+  await expect(page.locator(".handoff h1")).toHaveText("Sending 0%");
+  await page.keyboard.press("Escape");
+  await page.getByLabel("Cancel clip.mkv").click();
+  send.resolve();
+  await expect(page.locator(".queue")).toHaveCount(0);
+});
+
+test("DOCX previews show plain text and sent files never request a self-download", async ({ page }) => {
+  const body = Buffer.from(zipSync({"word/document.xml": strToU8(
+    '<w:document xmlns:w="urn:test"><w:p><w:r><w:t>Local &amp; offline</w:t></w:r></w:p></w:document>')}));
+  const downloads = [];
+  await page.route("**/api/**", route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/session") return route.fulfill({json:{role:"guest", devices:[], connectedDevices:0}});
+    if (path === "/api/files") return route.fulfill({json:[
+      {id:"a",name:"Read.docx",size:body.length}, {id:"b",name:"Mine.jpg",isOwn:true,size:30},
+    ]});
+    if (path.endsWith("/stats")) return route.fulfill({status:404});
+    if (path.startsWith("/api/files/")) {
+      downloads.push(path);
+      return route.fulfill({body});
+    }
+    return route.fulfill({json:[]});
+  });
+  await page.goto("http://127.0.0.1:4173");
+  await page.getByText("Read.docx").click();
+  await expect(page.locator(".file-preview p")).toHaveText("Local & offline");
+  await page.keyboard.press("Escape");
+  await page.getByText("Mine.jpg").click();
+  await expect(page.getByText(/original file is no longer open/)).toBeVisible();
+  expect(downloads).toEqual(["/api/files/a"]);
+});
 
 test("three devices have separate file sections, including after a rename", async ({ page }) => {
   const two = { id: "b", name: "Disco Capybara", role: "guest" };

@@ -1,7 +1,7 @@
 name: synq_mobile
 description: Phone-hosted local sharing with the Synq desktop web client.
 publish_to: none
-version: 0.3.7+12
+version: 0.3.8+14
 environment:
   sdk: '>=3.11.0 <4.0.0'
 dependencies:

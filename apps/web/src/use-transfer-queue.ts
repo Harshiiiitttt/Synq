@@ -8,6 +8,7 @@ type Stage = "queued" | "preparing" | "sending" | "paused" | "cancelling" | "can
 export type QueueItem = {
   id: string; name: string; size: number; loaded: number; speed: number; stage: Stage; detail?: string;
   stats: UploadStats;
+  checked: number;
   sha256?: string;
 };
 type Source = { file: File; adaptive: boolean; digest?: string; beginning?: Promise<TransferCheckpoint> };
@@ -20,12 +21,29 @@ async function digestBytes(data: ArrayBuffer) {
     : sha256(new Uint8Array(data)));
 }
 
-async function hashFile(file: File, signal: AbortSignal) {
-  if (file.size <= MAX_CHUNK_BYTES) return digestBytes(await file.arrayBuffer());
+export function progressBytes(item: QueueItem) {
+  return item.stage === "preparing" ? item.checked : item.loaded;
+}
+
+async function hashFile(file: File, signal: AbortSignal, report: (bytes: number) => void) {
+  if (file.size <= MAX_CHUNK_BYTES) {
+    const digest = await digestBytes(await file.arrayBuffer());
+    signal.throwIfAborted();
+    report(file.size);
+    return digest;
+  }
   const hash = sha256.create();
+  let lastReport = 0;
   for (let offset = 0; offset < file.size; offset += FIXED_CHUNK_BYTES) {
     signal.throwIfAborted();
-    hash.update(new Uint8Array(await file.slice(offset, offset + FIXED_CHUNK_BYTES).arrayBuffer()));
+    const chunk = await file.slice(offset, offset + FIXED_CHUNK_BYTES).arrayBuffer();
+    signal.throwIfAborted();
+    hash.update(new Uint8Array(chunk));
+    const now = performance.now();
+    if (now - lastReport >= 80 || offset + chunk.byteLength === file.size) {
+      report(offset + chunk.byteLength);
+      lastReport = now;
+    }
   }
   return bytesToHex(hash.digest());
 }
@@ -40,6 +58,8 @@ async function prepareChunk(file: File, offset: number, length: number, fullHash
 export function useTransferQueue(onNoRecipient: () => void) {
   const [items, setItems] = useState<QueueItem[]>([]);
   const sources = useRef(new Map<string, Source>());
+  // Keep browser file handles, never a second copy of the uploaded bytes.
+  const sent = useRef(new Map<string, File>());
   const active = useRef<{ id: string; controller: AbortController } | null>(null);
 
   function update(id: string, changes: Partial<QueueItem>) {
@@ -58,11 +78,11 @@ export function useTransferQueue(onNoRecipient: () => void) {
     active.current = { id, controller };
 
     async function transfer(input: Source) {
-      update(id, { stage: input.digest ? "sending" : "preparing", detail: undefined, speed: 0 });
+      update(id, { stage: input.digest ? "sending" : "preparing", checked: 0, detail: undefined, speed: 0 });
       let finalStage: Stage = "sent";
       let detail: string | undefined;
       try {
-        input.digest ??= await hashFile(input.file, signal);
+        input.digest ??= await hashFile(input.file, signal, checked => update(id, { checked }));
         signal.throwIfAborted();
         const path = transferPath(id);
         input.beginning = request<TransferCheckpoint>(path, "PUT", { name, size, sha256: input.digest, mode: stats.mode });
@@ -102,6 +122,7 @@ export function useTransferQueue(onNoRecipient: () => void) {
           }
           await request(path + "/complete", "POST", undefined, signal);
         }
+        sent.current.set(id, input.file);
         sources.current.delete(id);
       } catch (error) {
         if (signal.aborted) return;
@@ -126,7 +147,7 @@ export function useTransferQueue(onNoRecipient: () => void) {
       const id = bytesToHex(crypto.getRandomValues(new Uint8Array(16)));
       sources.current.set(id, { file, adaptive });
       return {
-        id, name: file.name, size: file.size, loaded: 0, speed: 0, stage: "queued",
+        id, name: file.name, size: file.size, loaded: 0, checked: 0, speed: 0, stage: "queued",
         stats: { mode: adaptive ? "adaptive" : "fixed", chunks: 0, activeMs: 0, lastChunkBytes: 0, samples: [], resumes: 0 },
       };
     });
@@ -150,6 +171,8 @@ export function useTransferQueue(onNoRecipient: () => void) {
       update(id, { stage: "cancelled" });
     } catch (error) {
       if (error instanceof ApiError && error.status === 409) {
+        const source = sources.current.get(id);
+        if (source) sent.current.set(id, source.file);
         sources.current.delete(id);
         update(id, { stage: "sent" });
       } else {
@@ -158,5 +181,5 @@ export function useTransferQueue(onNoRecipient: () => void) {
     }
   }
 
-  return { items, enqueue, resume, cancel };
+  return { items, enqueue, resume, cancel, localFile: (id: string) => sent.current.get(id) };
 }

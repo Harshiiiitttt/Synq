@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { QueueItem } from "../use-transfer-queue";
+import { progressBytes, type QueueItem } from "../use-transfer-queue";
 import "./handoff.css";
 
 export function useHandoff(items: QueueItem[]) {
@@ -22,14 +22,14 @@ export function useHandoff(items: QueueItem[]) {
 export function Handoff({ item }: { item: QueueItem }) {
   const phase = item.stage === "sending" ? (item.loaded === item.size ? "verifying" : "sending")
     : item.stage === "sent" || item.stage === "paused" ? item.stage : "preparing";
-  const progress = phase === "sent" ? 1 : item.loaded / (item.size || 1);
+  const progress = phase === "sent" ? 1 : progressBytes(item) / (item.size || 1);
   const title = {
     preparing: "Preparing file", sending: "Sending", verifying: "Verifying file",
     paused: "Transfer paused", sent: "File shared",
   }[phase];
   return <div className="handoff" data-phase={phase}>
-    <h1><span role="status">{title}</span>{phase === "sending" && <span> {Math.floor(progress * 100)}%</span>}</h1>
+    <h1><span role="status">{title}</span>{(item.stage === "preparing" || phase === "sending") && <span> {Math.floor(progress * 100)}%</span>}</h1>
     <p dir="auto" title={item.name}>{item.name}</p>
-    <div aria-hidden="true" className="handoff-progress" style={{ transform: `scaleX(${progress})` }} />
+    <div key={phase} aria-hidden="true" className="handoff-progress" style={{ transform: `scaleX(${progress})` }} />
   </div>;
 }

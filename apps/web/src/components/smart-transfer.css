@@ -19,7 +19,27 @@ dialog:has(.smart-transfer) { width: min(480px, 100% - 28px); }
 .smart-transfer h2, .smart-transfer summary { display: flex; gap: 9px; align-items: center; }
 .smart-transfer h2 svg { color: var(--blue); }
 .detail-file { overflow-wrap: anywhere; }
+.file-preview {
+  margin: 0; display: grid; place-items: center; min-height: 88px;
+  background: #f5f7fb; border: 1px solid var(--line); border-radius: 12px;
+  overflow: hidden; position: relative; color: var(--blue);
+}
+.file-preview :is(img,canvas) { max-width: 100%; max-height: min(32dvh,280px); object-fit: contain; }
+.smart-transfer .file-preview p {
+  background: white; color: #263754; white-space: pre-line;
+  max-height: min(30dvh,220px); overflow: auto; width: 100%; overflow-wrap: anywhere;
+  padding: 16px 20px; font: 1rem/1.55 Georgia, serif;
+}
+.file-preview figcaption {
+  width: 100%; text-align: center; font-size: .75rem; color: var(--muted);
+  border-top: 1px solid var(--line); padding: 5px 0;
+}
 .detail-file p { margin-top: 3px; }
+.phase-progress p { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 8px; font-variant-numeric: tabular-nums; }
+.phase-progress strong { color: var(--blue); }
+@media (prefers-reduced-motion: no-preference) {
+  .phase-progress progress::-webkit-progress-value { transition: width .1s linear; }
+}
 .smart-transfer p, .metrics dt, .speed-graph figcaption { color: var(--muted); font-size: .86rem; }
 .rate { background: #f2f6ff; padding: 15px 18px; border-radius: 12px; }
 .rate strong { display: block; font-size: 1.55rem; letter-spacing: -.04em; font-variant-numeric: tabular-nums; }

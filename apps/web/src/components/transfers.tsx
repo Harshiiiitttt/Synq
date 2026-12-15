@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { ArrowDownLeft, ArrowUpRight, Check, ChevronRight, Download, File, FileArchive, FileAudio, FileImage, FileText, FileVideo, Play, Search, X } from "lucide-react";
 import type { ConnectedDevice, SharedFile } from "../api";
-import type { useTransferQueue } from "../use-transfer-queue";
+import { progressBytes, type useTransferQueue } from "../use-transfer-queue";
 import { Button, buttonVariants } from "./ui/button";
 
 import { formatBytes, SmartTransfer } from "./smart-transfer";
@@ -28,7 +28,7 @@ function QueueList({ queue, open }: { queue: Queue; open: (id: string) => void }
               <FileIcon name={item.name} />
               <span className="file-info">
                 <strong>{item.name}</strong>
-                <small className="stage">{item.stage} · {formatBytes(item.loaded)} of {formatBytes(item.size)}
+                <small className="stage">{item.stage} · {formatBytes(progressBytes(item))} of {formatBytes(item.size)}
                   {item.stage === "sending" && item.speed > 0 &&
                     " · " + formatBytes(item.speed) + "/s · " + Math.ceil((item.size - item.loaded) / item.speed) + "s left"}
                 </small>
@@ -40,8 +40,8 @@ function QueueList({ queue, open }: { queue: Queue; open: (id: string) => void }
             {["queued", "preparing", "sending", "paused"].includes(item.stage) &&
               <Button variant="ghost" size="icon" aria-label={"Cancel " + item.name} title="Cancel" onClick={() => void queue.cancel(item.id)}><X /></Button>}
           </div>
-          <progress aria-label={"Verified upload progress for " + item.name}
-            value={item.stage === "preparing" ? undefined : item.loaded} max={item.size || 1} />
+          <progress key={item.stage} aria-label={(item.stage === "preparing" ? "Preparation progress for " : "Verified upload progress for ") + item.name}
+            value={progressBytes(item)} max={item.size || 1} />
           {item.detail && <p className="error">{item.detail}</p>}
         </li>
       ))}
@@ -137,6 +137,7 @@ export function Transfers({ files, queue, devices, name }: {
       </details>
     ))}
     {selected && <SmartTransfer key={selected} file={files.find(f => f.id === selected)}
+      local={queue.localFile(selected)}
       item={queue.items.find(item => item.id === selected)} close={() => select(undefined)} />}
   </section>;
 }

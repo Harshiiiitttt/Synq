@@ -457,7 +457,8 @@ class PhoneHost {
       ..set('Referrer-Policy', 'no-referrer')
       ..set(
         'Content-Security-Policy',
-        "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+        "default-src 'self'; img-src 'self' blob:; media-src 'self' blob:; "
+        "object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
       );
     try {
       final headers = request.headers;
@@ -836,6 +837,7 @@ class PhoneHost {
     const types = {
       'html': 'text/html; charset=utf-8',
       'js': 'text/javascript',
+      'mjs': 'text/javascript',
       'css': 'text/css',
       'svg': 'image/svg+xml',
       'woff2': 'font/woff2',
