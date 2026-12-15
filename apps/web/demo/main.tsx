@@ -79,12 +79,14 @@ function Site() {
       <span className="blob b1" /><span className="blob b2" /><span className="blob b3" /><span className="grid" />
     </div>
     <header className={scrolled ? "site-bar scrolled" : "site-bar"}>
-      <div className="site-width">
-        <a href="#top" aria-label="Synq home"><img src="/synq-logo.svg" width="94" height="30" alt="Synq" /></a>
+      <div className="nav-pill">
+        <a href="#top" className="brand-link" aria-label="Synq home">
+          <img src="/plane.svg" width="32" height="25" alt="Synq" className="nav-logo" />
+        </a>
         <nav>
           <a className="nav-extra" href="#features">Features</a>
           <a href="#setup">How it works</a>
-          <a href={repo}><Github size={18} /> GitHub <ArrowUpRight size={15} /></a>
+          <a href={repo}><Github size={17} /> GitHub <ArrowUpRight size={14} /></a>
         </nav>
       </div>
     </header>
