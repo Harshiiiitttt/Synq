@@ -51,32 +51,15 @@ function useReveal() {
   }, []);
 }
 
-function useNavigation() {
+function useScrolled() {
   const [scrolled, setScrolled] = useState(false);
-  const [active, setActive] = useState("");
   useEffect(() => {
-    const features = document.getElementById("features")!;
-    const setup = document.getElementById("setup")!;
-    const update = () => {
-      const marker = window.innerHeight * .36;
-      const atEnd = window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2;
-      setScrolled(window.scrollY > 8);
-      if (setup.getBoundingClientRect().top <= marker || atEnd) setActive("setup");
-      else if (features.getBoundingClientRect().top <= marker) setActive("features");
-      else setActive("");
-    };
+    const update = () => setScrolled(window.scrollY > 8);
     update();
     window.addEventListener("scroll", update, { passive: true });
-    window.addEventListener("resize", update);
-    const observer = new ResizeObserver(update);
-    observer.observe(document.body);
-    return () => {
-      window.removeEventListener("scroll", update);
-      window.removeEventListener("resize", update);
-      observer.disconnect();
-    };
+    return () => window.removeEventListener("scroll", update);
   }, []);
-  return { scrolled, active };
+  return scrolled;
 }
 
 function PairingPreview({ pc }: { pc: boolean }) {
@@ -109,7 +92,7 @@ function spotlight(event: PointerEvent<HTMLUListElement>) {
 
 function Site() {
   const [pc, setPc] = useState(false);
-  const { scrolled, active } = useNavigation();
+  const scrolled = useScrolled();
   useReveal();
 
   return <>
@@ -122,11 +105,9 @@ function Site() {
           <img src="/plane.svg" width="32" height="25" alt="Synq" className="nav-logo" />
         </a>
         <nav>
-          <div className="nav-sections" data-active={active}>
-            <a href="#features" aria-current={active === "features" ? "location" : undefined}>Features</a>
-            <a href="#setup" aria-current={active === "setup" ? "location" : undefined}>How it works</a>
-          </div>
-          <a href={repo} aria-label="GitHub"><Github size={17} /><span>GitHub</span><ArrowUpRight size={14} /></a>
+          <a className="nav-extra" href="#features">Features</a>
+          <a href="#setup">How it works</a>
+          <a href={repo}><Github size={17} /> GitHub <ArrowUpRight size={14} /></a>
         </nav>
       </div>
     </header>
