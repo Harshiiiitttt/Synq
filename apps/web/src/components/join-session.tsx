@@ -40,7 +40,7 @@ export function JoinSession({ connecting, join, error, discovered }: Props) {
         join(linkMode ? link : code);
       }}>
         <h1>Join a session</h1>
-        <p className="join-network"><Wifi size={19} /> Keep both devices on the same network.</p>
+        <p className="join-network"><Wifi size={19} /> Keep both devices on the same network. Synq shares files locally without cloud storage.</p>
         <div className="join-method" role="group" aria-label="Join using">
           <button type="button" aria-pressed={!linkMode} disabled={connecting} onClick={() => switchMode(false)}>
             <Hash size={18} />Pairing code

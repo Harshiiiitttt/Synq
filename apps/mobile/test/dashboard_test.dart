@@ -190,8 +190,9 @@ void main() {
         MaterialApp(
           home: Dashboard(
             address: 'https://192.168.1.50:54321',
-            pin: '123456',
-            pinRemainingSeconds: 290,
+            pin: '',
+            fingerprint: 'ab' * 32,
+            pinRemainingSeconds: 0,
             qrUrl: 'https://192.168.1.50:54321/?pair=token123',
             renewQr: () {},
             devices: const ['Windows computer'],
@@ -211,6 +212,11 @@ void main() {
       await tester.tap(find.text('Pair another device'));
       await tester.pumpAndSettle();
       expect(find.text('Hide QR & code'), findsOneWidget);
+      expect(find.text('Verify fingerprint'), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text('Before you open the link')).dy,
+        lessThan(tester.getTopLeft(find.text('New QR code')).dy),
+      );
     },
   );
 }

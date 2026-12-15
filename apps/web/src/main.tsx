@@ -114,6 +114,11 @@ function App() {
     <header className={session ? "topbar" : "join-header"}>
       <div className="shell header-shell">
         <img className="brand" src="/synq-logo.svg" width="75" height="24" alt="Synq" />
+        {session && <span className="network-badge">
+          {location.protocol === "https:" ? <><LockKeyhole size={14} /> Local network · Encrypted</>
+            : <><Wifi size={14} /> Local network · HTTP</>}
+          <span>· No cloud</span>
+        </span>}
         <div className="tools">
           {session && <>
             <Button variant="ghost" className="device-toggle" aria-label={status} onClick={() => setPanel("devices")}>

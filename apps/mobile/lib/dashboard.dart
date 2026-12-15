@@ -568,6 +568,76 @@ class Dashboard extends StatelessWidget {
                           : 'Pair another device',
                       style: title,
                     ),
+                    if (fingerprint != null)
+                      Container(
+                        width: double.infinity,
+                        margin: const EdgeInsets.only(top: 12, bottom: 6),
+                        padding: const EdgeInsets.fromLTRB(14, 14, 14, 4),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: line),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Row(
+                              children: [
+                                Icon(Icons.info_outline, color: blue, size: 19),
+                                SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    'Before you open the link',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            const Text(
+                              'Your browser may say “Not private” because it can’t verify this phone’s temporary certificate. Synq shares files over your local network without cloud storage.',
+                              style: body,
+                            ),
+                            const SizedBox(height: 10),
+                            for (final step in const [
+                              (
+                                '1',
+                                'Open Advanced and check the address and certificate fingerprint against this phone.',
+                              ),
+                              (
+                                '2',
+                                'Choose Proceed only if both match. If you can’t check, use the Synq app to scan instead.',
+                              ),
+                            ])
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 6),
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    CircleAvatar(
+                                      radius: 11,
+                                      backgroundColor: const Color(0xffedf3ff),
+                                      foregroundColor: blue,
+                                      child: Text(
+                                        step.$1,
+                                        style: const TextStyle(fontSize: 13),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(child: Text(step.$2, style: body)),
+                                  ],
+                                ),
+                              ),
+                            TextButton.icon(
+                              onPressed: () => _verify(context),
+                              icon: const Icon(Icons.lock_outline, size: 18),
+                              label: const Text('Verify fingerprint'),
+                            ),
+                          ],
+                        ),
+                      ),
                     if (hasQr) ...[
                       const SizedBox(height: 12),
                       const Text(
@@ -631,17 +701,6 @@ class Dashboard extends StatelessWidget {
                       ],
                     ),
                     if (pin.isNotEmpty) ...[
-                      if (fingerprint != null) ...[
-                        const Text(
-                          'Your browser will warn about this temporary certificate. Check it before entering the code.',
-                          style: body,
-                        ),
-                        TextButton.icon(
-                          onPressed: () => _verify(context),
-                          icon: const Icon(Icons.lock_outline, size: 18),
-                          label: const Text('Verify fingerprint'),
-                        ),
-                      ],
                       const Divider(height: 24, color: line),
                       const Text(
                         'Enter this one-time code (for links)',
