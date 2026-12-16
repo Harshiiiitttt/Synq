@@ -1,8 +1,8 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 
-import 'dashboard.dart' show blue, ink, muted, body, title;
+import 'dashboard.dart' show body, title;
+import 'synq_theme.dart';
 
 String fileSize(int bytes) {
   if (bytes < 1024) return '$bytes B';
@@ -29,8 +29,9 @@ String formatEta(int seconds) {
 }
 
 class FileGlyph extends StatelessWidget {
-  const FileGlyph(this.name, {super.key});
+  const FileGlyph(this.name, {super.key, this.size = 22});
   final String name;
+  final double size;
   @override
   Widget build(BuildContext context) {
     final (icon, color) = switch (name.split('.').last.toLowerCase()) {
@@ -63,15 +64,12 @@ class FileGlyph extends StatelessWidget {
       'txt' ||
       'md' ||
       'rtf' => (Icons.description_outlined, const Color(0xff2362d1)),
-      _ => (Icons.insert_drive_file_outlined, blue),
+      _ => (Icons.insert_drive_file_outlined, cobalt),
     };
-    return Container(
-      padding: const EdgeInsets.all(9),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: .09),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Icon(icon, color: color, size: 22),
+    return Icon(
+      icon,
+      color: context.colors.dark ? Color.lerp(color, Colors.white, .36) : color,
+      size: size,
     );
   }
 }
@@ -85,7 +83,7 @@ Future<List<PlatformFile>?> reviewQueue(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
-    backgroundColor: Colors.white,
+    backgroundColor: context.colors.app,
     builder: (context) => StatefulBuilder(
       builder: (context, update) {
         final compact = MediaQuery.sizeOf(context).height < 480;
@@ -125,7 +123,7 @@ Future<List<PlatformFile>?> reviewQueue(
                         final file = selection[order[index]];
                         return Material(
                           key: ValueKey(order[index]),
-                          color: Colors.white,
+                          color: context.colors.app,
                           child: Padding(
                             padding: const EdgeInsets.symmetric(vertical: 10),
                             child: Row(
@@ -134,10 +132,7 @@ Future<List<PlatformFile>?> reviewQueue(
                                   index: index,
                                   child: const SizedBox.square(
                                     dimension: 44,
-                                    child: Icon(
-                                      Icons.drag_handle_rounded,
-                                      color: muted,
-                                    ),
+                                    child: Icon(Icons.drag_handle_rounded),
                                   ),
                                 ),
                                 Expanded(
@@ -150,7 +145,6 @@ Future<List<PlatformFile>?> reviewQueue(
                                         maxLines: 2,
                                         overflow: TextOverflow.ellipsis,
                                         style: const TextStyle(
-                                          color: ink,
                                           fontWeight: FontWeight.w600,
                                         ),
                                       ),
@@ -168,10 +162,7 @@ Future<List<PlatformFile>?> reviewQueue(
                                     }
                                     update(() => order.removeAt(index));
                                   },
-                                  icon: const Icon(
-                                    Icons.remove_circle_outline,
-                                    color: muted,
-                                  ),
+                                  icon: const Icon(Icons.remove_circle_outline),
                                 ),
                               ],
                             ),
@@ -205,6 +196,8 @@ class SendProgress extends StatelessWidget {
     required this.index,
     required this.fraction,
     this.preparing = false,
+    this.paused = false,
+    this.togglePause,
     required this.cancel,
     this.bytesPerSec = 0,
     this.remainingSeconds,
@@ -212,98 +205,190 @@ class SendProgress extends StatelessWidget {
   final List<String> names;
   final int index;
   final double fraction;
-  final bool preparing;
+  final bool preparing, paused;
+  final VoidCallback? togglePause;
   final VoidCallback cancel;
   final double bytesPerSec;
   final int? remainingSeconds;
 
   @override
   Widget build(BuildContext context) {
-    final reduced = MediaQuery.disableAnimationsOf(context);
-    final remaining = names.length - index - 1;
-    final progress = fraction.clamp(0.0, 1.0);
-    return Padding(
-      padding: const EdgeInsets.only(top: 10, bottom: 16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+    final c = context.colors;
+    final info = [
+      if (paused) 'Paused' else if (preparing) 'Preparing',
+      '${(fraction * 100).floor()}%',
+      if (!paused && bytesPerSec > 0) formatSpeed(bytesPerSec),
+      if (!paused && (remainingSeconds ?? 0) > 0) formatEta(remainingSeconds!),
+    ].join(' · ');
+    return TransferCard(
+      key: ValueKey((index, preparing)),
+      name: names[index],
+      progress: fraction,
+      running: !paused && !preparing && fraction > 0 && fraction < 1,
+      info: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              TweenAnimationBuilder<double>(
-                key: ValueKey(index),
-                tween: Tween(begin: 0, end: 1),
-                duration: Duration(milliseconds: reduced ? 0 : 480),
-                curve: Curves.easeOutCubic,
-                child: SvgPicture.asset('web_client/plane.svg', width: 28),
-                builder: (_, t, plane) => Transform.translate(
-                  offset: Offset(-16 * (1 - t), 14 * (1 - t)),
-                  child: Opacity(opacity: t, child: plane),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  names[index],
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: ink,
-                    fontWeight: FontWeight.w600,
-                    fontSize: 15,
-                  ),
-                ),
-              ),
-              IconButton(
-                tooltip: 'Cancel remaining files',
-                onPressed: cancel,
-                icon: const Icon(Icons.close_rounded),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          TweenAnimationBuilder<double>(
-            key: ValueKey(('progress', index, preparing)),
-            tween: Tween(begin: 0, end: progress),
-            duration: Duration(milliseconds: reduced ? 0 : 200),
-            curve: Curves.easeOutCubic,
-            builder: (context, value, _) => LinearProgressIndicator(
-              value: value,
-              semanticsLabel: 'File progress',
-              minHeight: 4,
-              borderRadius: BorderRadius.circular(4),
-              backgroundColor: const Color(0xffe7ebf1),
-              color: blue,
-            ),
-          ),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 10,
-            alignment: WrapAlignment.spaceBetween,
-            children: [
-              Text(
-                '${preparing ? 'Preparing' : 'Sending'} ${index + 1} of ${names.length} · ${(progress * 100).floor()}%',
-                style: body.copyWith(color: blue, fontSize: 13),
-              ),
-              if (bytesPerSec > 0)
-                Text(
-                  [
-                    formatSpeed(bytesPerSec),
-                    if ((remainingSeconds ?? 0) > 0)
-                      formatEta(remainingSeconds!),
-                  ].join(' · '),
-                  style: body.copyWith(fontSize: 13),
-                ),
-            ],
-          ),
-          if (remaining > 0)
+          Text(info, style: c.text(12, color: c.muted, mono: true)),
+          if (names.length > 1)
             Text(
-              'Next · ${names[index + 1]}',
+              '${index + 1} of ${names.length}${index + 1 < names.length ? ' · Next · ${names[index + 1]}' : ''}',
+              style: c.text(12, color: c.muted),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: body.copyWith(fontSize: 13),
             ),
+        ],
+      ),
+      actions: [
+        if (togglePause != null)
+          _control(
+            c,
+            paused ? 'Resume' : 'Pause',
+            paused ? Icons.play_arrow_rounded : Icons.pause_rounded,
+            togglePause!,
+          ),
+        _control(c, 'Cancel remaining files', Icons.close, cancel),
+      ],
+    );
+  }
+
+  Widget _control(SynqColors c, String hint, IconData icon, VoidCallback tap) =>
+      SizedBox.square(
+        dimension: 34,
+        child: IconButton(
+          tooltip: hint,
+          onPressed: tap,
+          icon: Icon(icon, size: 16),
+          style: IconButton.styleFrom(
+            padding: EdgeInsets.zero,
+            backgroundColor: c.app,
+            foregroundColor: c.ink,
+            side: BorderSide(color: c.border),
+          ),
+        ),
+      );
+}
+
+class TransferCard extends StatelessWidget {
+  const TransferCard({
+    super.key,
+    required this.name,
+    required this.progress,
+    required this.info,
+    this.actions = const [],
+    this.running = false,
+  });
+  final String name;
+  final double progress;
+  final Widget info;
+  final List<Widget> actions;
+  final bool running;
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: c.active,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: c.activeBorder),
+      ),
+      child: Row(
+        spacing: 12,
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  name,
+                  style: c.text(14, weight: FontWeight.w600),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                Padding(
+                  padding: const EdgeInsets.only(top: 8, bottom: 6),
+                  child: TweenAnimationBuilder<double>(
+                    tween: Tween(end: progress.clamp(0.0, 1.0)),
+                    duration: motion(context, 180),
+                    curve: Curves.linear,
+                    builder: (context, value, _) => ClipRRect(
+                      borderRadius: pill,
+                      child: Stack(
+                        children: [
+                          LinearProgressIndicator(
+                            value: value,
+                            minHeight: 6,
+                            backgroundColor: c.dark
+                                ? c.activeBorder
+                                : const Color(0xffdce6f9),
+                            color: c.accent,
+                            stopIndicatorRadius: 0,
+                            trackGap: 0,
+                            semanticsLabel: 'Transfer progress',
+                          ),
+                          if (running &&
+                              !MediaQuery.disableAnimationsOf(context))
+                            Positioned.fill(
+                              child: FractionallySizedBox(
+                                alignment: Alignment.centerLeft,
+                                widthFactor: value,
+                                child: const _Shimmer(),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                info,
+              ],
+            ),
+          ),
+          if (actions.isNotEmpty) Row(spacing: 6, children: actions),
         ],
       ),
     );
   }
+}
+
+class _Shimmer extends StatefulWidget {
+  const _Shimmer();
+  @override
+  State<_Shimmer> createState() => _ShimmerState();
+}
+
+class _ShimmerState extends State<_Shimmer>
+    with SingleTickerProviderStateMixin {
+  late final controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1500),
+  )..repeat();
+  @override
+  void dispose() {
+    controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => ClipRect(
+    child: AnimatedBuilder(
+      animation: controller,
+      builder: (context, child) => FractionalTranslation(
+        translation: Offset(2 * controller.value - 1, 0),
+        child: child,
+      ),
+      child: Transform(
+        transform: Matrix4.skewX(-.65),
+        child: const DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              colors: [Colors.transparent, Colors.white38, Colors.transparent],
+              stops: [.24, .5, .76],
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
 }

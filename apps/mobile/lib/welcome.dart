@@ -77,8 +77,8 @@ class _WelcomeState extends State<_Welcome>
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(12),
                             ),
-                            side: const BorderSide(color: line),
-                            foregroundColor: ink,
+                            side: BorderSide(color: context.colors.border),
+                            foregroundColor: context.colors.ink,
                           ),
                           onPressed: d.busy ? null : item.$3,
                           icon: Icon(item.$1, size: 18),
@@ -135,6 +135,10 @@ class _WelcomeState extends State<_Welcome>
                                     : const SizedBox.shrink(),
                                 child: SvgPicture.asset(
                                   'assets/mark.svg',
+                                  colorFilter: ColorFilter.mode(
+                                    context.colors.ink,
+                                    BlendMode.srcIn,
+                                  ),
                                   width: 20,
                                 ),
                               ),
@@ -151,7 +155,7 @@ class _WelcomeState extends State<_Welcome>
                                   'ios' ||
                                   'mobile' => Icons.smartphone_rounded,
                                   _ => Icons.laptop_mac_rounded,
-                                }, color: ink),
+                                }, color: context.colors.ink),
                                 title: Text(peer.name, style: _label),
                                 subtitle: Text(
                                   d.trustedHostIds.contains(peer.id)
@@ -159,9 +163,9 @@ class _WelcomeState extends State<_Welcome>
                                       : '${peer.platform} · Tap to pair',
                                   style: body,
                                 ),
-                                trailing: const Icon(
+                                trailing: Icon(
                                   Icons.chevron_right,
-                                  color: muted,
+                                  color: context.colors.muted,
                                 ),
                                 onTap: d.busy || d.onConnectPeer == null
                                     ? null
@@ -241,7 +245,7 @@ class _PressFeedbackState extends State<_PressFeedback> {
       child: AnimatedScale(
         scale: pressed ? .97 : 1,
         curve: pressed ? Curves.easeOut : Curves.easeOutBack,
-        duration: Duration(milliseconds: pressed ? 85 : 230),
+        duration: motion(context, pressed ? 85 : 230),
         child: widget.child,
       ),
     );

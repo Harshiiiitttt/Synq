@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:ui' show PathMetric;
+import 'dart:ui' show PathMetric, ImageFilter;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -9,23 +9,21 @@ import 'package:qr_flutter/qr_flutter.dart';
 
 import 'lan_discovery.dart';
 import 'send_queue.dart';
+import 'synq_theme.dart';
 
 part 'welcome.dart';
 part 'workspace.dart';
+part 'dock.dart';
 part 'transfer_list.dart';
 
-const blue = Color(0xff205bea);
-const ink = Color(0xff121317);
-const line = Color(0xffe7ebf1);
-const muted = Color(0xff52617a);
+const blue = cobalt;
 const title = TextStyle(
   fontSize: 24,
   height: 1.25,
   fontWeight: FontWeight.w600,
-  color: ink,
   letterSpacing: -.6,
 );
-const body = TextStyle(fontSize: 15, height: 1.45, color: muted);
+const body = TextStyle(fontSize: 15, height: 1.45, fontFeatures: figures);
 
 String _formatCountdown(int seconds) {
   final clamped = seconds.clamp(0, 3600);
@@ -69,6 +67,8 @@ class Dashboard extends StatelessWidget {
     this.refresh,
     this.saveFile,
     this.saveAll,
+    this.saveSelection,
+    this.thumbnail,
   });
 
   final String? address, error, fingerprint, qrUrl, peerTitle;
@@ -86,6 +86,8 @@ class Dashboard extends StatelessWidget {
   final ValueChanged<Map<String, dynamic>>? saveFile;
   final VoidCallback start, stop, send, renew;
   final VoidCallback? renewQr, scanQr, manualConnect, openTrusted, saveAll;
+  final ValueChanged<Set<String>>? saveSelection;
+  final Widget? Function(Map<String, dynamic>)? thumbnail;
   final String? updateVersion;
   final VoidCallback? openUpdate;
   final ValueChanged<Map<String, dynamic>> open;
@@ -95,76 +97,64 @@ class Dashboard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final online = address != null;
+    final c = context.colors;
     return Scaffold(
-      appBar: AppBar(
-        titleSpacing: 20,
-        title: SvgPicture.asset(
-          'assets/brand.svg',
-          width: 76,
-          semanticsLabel: 'Synq',
-        ),
-        centerTitle: false,
-        actions: [
-          if (openUpdate != null && updateVersion != null && !online)
-            IconButton(
-              tooltip: 'Update available · $updateVersion',
-              onPressed: openUpdate,
-              icon: const Icon(Icons.system_update_alt, color: blue),
-            ),
-          PopupMenuButton<String>(
-            tooltip: 'Session options',
-            onSelected: (action) {
-              switch (action) {
-                case 'trusted':
-                  openTrusted?.call();
-                case 'verify':
-                  _verify(context);
-                case 'help':
-                  _help(context);
-                case 'stop':
-                  stop();
-              }
-            },
-            itemBuilder: (_) => [
-              if (openTrusted != null)
-                const PopupMenuItem(
-                  value: 'trusted',
-                  child: Text('Trusted devices'),
-                ),
-              if (online && fingerprint != null)
-                const PopupMenuItem(
-                  value: 'verify',
-                  child: Text('Verify connection'),
-                ),
-              const PopupMenuItem(value: 'help', child: Text('Help')),
-              if (online)
-                PopupMenuItem(
-                  value: 'stop',
-                  enabled: !busy,
-                  child: Text(isClient ? 'Disconnect' : 'End session'),
-                ),
-            ],
-          ),
-          const SizedBox(width: 6),
-        ],
-      ),
+      extendBody: true,
+      backgroundColor: c.app,
       body: SafeArea(
-        top: false,
+        bottom: false,
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 680),
-            child: AnimatedSwitcher(
-              duration: _motion(context),
-              child: online
-                  ? _Workspace(key: ValueKey(address), data: this)
-                  : _Welcome(data: this),
-            ),
+            child: address != null
+                ? _Workspace(key: ValueKey(address), data: this)
+                : Column(
+                    children: [
+                      _Header(data: this),
+                      Expanded(
+                        child: SafeArea(
+                          top: false,
+                          child: _Welcome(data: this),
+                        ),
+                      ),
+                    ],
+                  ),
           ),
         ),
       ),
     );
   }
+
+  Widget _options(BuildContext context) => PopupMenuButton<String>(
+    tooltip: 'Settings',
+    padding: EdgeInsets.zero,
+    icon: Icon(Icons.settings_outlined, size: 20, color: context.colors.muted),
+    onSelected: (action) {
+      switch (action) {
+        case 'trusted':
+          openTrusted?.call();
+        case 'verify':
+          _verify(context);
+        case 'help':
+          _help(context);
+        case 'stop':
+          stop();
+      }
+    },
+    itemBuilder: (_) => [
+      if (openTrusted != null)
+        const PopupMenuItem(value: 'trusted', child: Text('Trusted devices')),
+      if (fingerprint != null)
+        const PopupMenuItem(value: 'verify', child: Text('Verify connection')),
+      const PopupMenuItem(value: 'help', child: Text('Help')),
+      if (address != null)
+        PopupMenuItem(
+          value: 'stop',
+          enabled: !busy,
+          child: Text(isClient ? 'Disconnect' : 'End session'),
+        ),
+    ],
+  );
 
   void _help(BuildContext context) {
     showModalBottomSheet<void>(
@@ -221,7 +211,7 @@ class Dashboard extends StatelessWidget {
               ).allMatches(fingerprint!).map((part) => part[0]).join(' '),
               style: const TextStyle(
                 fontFamily: 'monospace',
-                color: ink,
+                fontFeatures: figures,
                 fontSize: 15,
                 height: 1.55,
               ),
@@ -263,4 +253,106 @@ class _FadeSlideIn extends StatelessWidget {
       child: child,
     );
   }
+}
+
+class _Header extends StatelessWidget {
+  const _Header({required this.data, this.devices});
+  final Dashboard data;
+  final VoidCallback? devices;
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final n = data.devices.length;
+    return SizedBox(
+      height: 56,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        child: Row(
+          children: [
+            Container(
+              width: 28,
+              height: 28,
+              decoration: BoxDecoration(
+                color: cobalt,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              alignment: Alignment.center,
+              child: SvgPicture.string(
+                '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="white" d="M21 2.1c.7-.3 1.2.3 1 1l-6.3 18c-.3.8-1.3.9-1.7.2l-3.4-7.5 6.8-7.2-8.1 6-7-3c-.8-.4-.7-1.4.1-1.7z"/></svg>',
+                width: 16,
+                height: 16,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    'Synq',
+                    style: c
+                        .text(19, weight: FontWeight.w700)
+                        .copyWith(letterSpacing: -.4),
+                  ),
+                ),
+              ),
+            ),
+            if (devices != null)
+              Material(
+                color: c.subtle,
+                shape: StadiumBorder(side: BorderSide(color: c.border)),
+                child: InkWell(
+                  onTap: devices,
+                  borderRadius: pill,
+                  child: Container(
+                    constraints: const BoxConstraints(maxWidth: 146),
+                    height: 32,
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      spacing: 6,
+                      children: [
+                        _Dot(online: n > 0),
+                        Flexible(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              '$n device${n == 1 ? '' : 's'}',
+                              style: c.text(12.5),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              )
+            else if (data.openUpdate != null && data.updateVersion != null)
+              IconButton(
+                tooltip: 'Update available · ${data.updateVersion}',
+                onPressed: data.openUpdate,
+                icon: Icon(Icons.system_update_alt, color: c.accent),
+              ),
+            const SizedBox(width: 8),
+            SizedBox.square(dimension: 36, child: data._options(context)),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _Dot extends StatelessWidget {
+  const _Dot({this.online = true});
+  final bool online;
+  @override
+  Widget build(BuildContext context) => Container(
+    width: 7,
+    height: 7,
+    decoration: BoxDecoration(
+      shape: BoxShape.circle,
+      color: online ? emerald : context.colors.muted,
+    ),
+  );
 }

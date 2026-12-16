@@ -7,6 +7,7 @@ import 'package:flutter_file_dialog/flutter_file_dialog.dart';
 import 'package:file_picker/file_picker.dart';
 
 import 'dashboard.dart';
+import 'synq_theme.dart';
 import 'file_digest.dart';
 import 'file_preview.dart';
 import 'android_updates.dart';
@@ -18,7 +19,16 @@ import 'send_queue.dart';
 import 'smart_transfer.dart';
 import 'trust_store.dart';
 
-void main() {
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  if (Platform.isAndroid) {
+    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    SystemChrome.setSystemUIOverlayStyle(
+      SynqColors(
+        WidgetsBinding.instance.platformDispatcher.platformBrightness,
+      ).system,
+    );
+  }
   if (Platform.isAndroid) {
     const channel = MethodChannel('synq/digest');
     nativeDigest = (data) async {
@@ -39,38 +49,11 @@ class SynqApp extends StatelessWidget {
   Widget build(BuildContext context) => MaterialApp(
     title: 'Synq',
     debugShowCheckedModeBanner: false,
-    theme: ThemeData(
-      colorScheme: ColorScheme.fromSeed(
-        seedColor: blue,
-      ).copyWith(primary: blue, surface: Colors.white),
-      scaffoldBackgroundColor: Colors.white,
-      appBarTheme: const AppBarTheme(
-        backgroundColor: Colors.white,
-        surfaceTintColor: Colors.transparent,
-      ),
-      dividerColor: line,
-      dividerTheme: const DividerThemeData(color: line, thickness: 1),
-      bottomSheetTheme: const BottomSheetThemeData(
-        backgroundColor: Colors.white,
-      ),
-      outlinedButtonTheme: OutlinedButtonThemeData(
-        style: OutlinedButton.styleFrom(
-          minimumSize: const Size(48, 52),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-          ),
-          side: const BorderSide(color: line),
-        ),
-      ),
-      filledButtonTheme: FilledButtonThemeData(
-        style: FilledButton.styleFrom(
-          minimumSize: const Size(48, 52),
-          textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-          ),
-        ),
-      ),
+    theme: const SynqColors(Brightness.light).theme,
+    darkTheme: const SynqColors(Brightness.dark).theme,
+    builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
+      value: context.colors.system,
+      child: child!,
     ),
     home: const PhoneSession(),
   );
@@ -125,6 +108,8 @@ class _PhoneSessionState extends State<PhoneSession> {
   List<String> queue = [];
   int current = 0;
   bool cancelled = false;
+  final pause = TransferPause();
+  final sendClock = Stopwatch();
 
   Future<void> _clearPickerTempFiles() async {
     if (!Platform.isAndroid) return;
@@ -293,6 +278,7 @@ class _PhoneSessionState extends State<PhoneSession> {
 
   @override
   void dispose() {
+    pause.resume();
     _messageTimer?.cancel();
     timer?.cancel();
     discovery?.stop();
@@ -749,7 +735,7 @@ class _PhoneSessionState extends State<PhoneSession> {
                 if (hosts.isNotEmpty) ...[
                   const Text(
                     'Hosts you connect to',
-                    style: TextStyle(fontWeight: FontWeight.w700, color: ink),
+                    style: TextStyle(fontWeight: FontWeight.w700),
                   ),
                   const SizedBox(height: 6),
                   for (final item in hosts)
@@ -803,7 +789,7 @@ class _PhoneSessionState extends State<PhoneSession> {
                   const SizedBox(height: 12),
                   const Text(
                     'Trusted on this phone · Tap to label',
-                    style: TextStyle(fontWeight: FontWeight.w700, color: ink),
+                    style: TextStyle(fontWeight: FontWeight.w700),
                   ),
                   const SizedBox(height: 6),
                   for (final item in clients)
@@ -857,6 +843,8 @@ class _PhoneSessionState extends State<PhoneSession> {
   Future<void> _disconnectClient() async {
     final active = client;
     if (active == null) return;
+    cancelled = true;
+    pause.resume();
     timer?.cancel();
     setState(() {
       client = null;
@@ -901,6 +889,7 @@ class _PhoneSessionState extends State<PhoneSession> {
     discovery?.setAdvertising(origin: null);
     setState(() {
       host = null;
+      previews = FilePreviews();
       busy = true;
     });
     try {
@@ -967,7 +956,8 @@ class _PhoneSessionState extends State<PhoneSession> {
           final file = File(path);
           final size = await file.length();
           final clock = Stopwatch()..start();
-          final totalClock = Stopwatch()..start();
+          final totalClock = sendClock..reset();
+          if (!pause.paused) totalClock.start();
           void onProgress(int copied, {bool hashing = true}) {
             if (!mounted || size == 0) return;
             if (preparing == hashing &&
@@ -995,6 +985,7 @@ class _PhoneSessionState extends State<PhoneSession> {
               file,
               item.name,
               onProgress,
+              pause: pause,
               cancelled: () => cancelled || !mounted,
             );
           } else if (peer != null) {
@@ -1003,6 +994,7 @@ class _PhoneSessionState extends State<PhoneSession> {
               item.name,
               (bytes) => onProgress(bytes, hashing: false),
               onPreparing: onProgress,
+              pause: pause,
               cancelled: () => cancelled || !mounted,
             );
             if (mounted && peer == client) {
@@ -1046,6 +1038,8 @@ class _PhoneSessionState extends State<PhoneSession> {
     } catch (err) {
       notify(_describeShareError(err));
     } finally {
+      pause.resume();
+      sendClock.stop();
       // Keep picked cache files alive while this phone is hosting, since
       // PhoneHost.share() streams directly from them without duplicating.
       if (host == null) {
@@ -1120,14 +1114,15 @@ class _PhoneSessionState extends State<PhoneSession> {
     );
   }
 
-  Future<void> saveAll() async {
+  Future<void> saveAll([Set<String>? ids]) async {
     final server = host;
     final peer = client;
     if ((server == null && peer == null) || savingAll) return;
     final allFiles = server != null ? server.files : [...?peer?.files];
     final receivable = [
       for (final file in allFiles)
-        if (file['isOwn'] != true &&
+        if ((ids == null || ids.contains(file['id'])) &&
+            file['isOwn'] != true &&
             !file.containsKey('verifiedBytes') &&
             file['failed'] != true)
           file,
@@ -1259,7 +1254,20 @@ class _PhoneSessionState extends State<PhoneSession> {
                 preparing: preparing,
                 bytesPerSec: sendBytesPerSec,
                 remainingSeconds: sendRemainingSeconds,
-                cancel: () => cancelled = true,
+                paused: pause.paused,
+                togglePause: () => setState(() {
+                  if (pause.paused) {
+                    pause.resume();
+                    sendClock.start();
+                  } else {
+                    pause.pause();
+                    sendClock.stop();
+                  }
+                }),
+                cancel: () => setState(() {
+                  cancelled = true;
+                  pause.resume();
+                }),
               ),
         refresh: _refreshNearby,
         saveFile: (file) async {
@@ -1275,6 +1283,8 @@ class _PhoneSessionState extends State<PhoneSession> {
         },
         savingAll: savingAll,
         saveAll: saveAll,
+        saveSelection: saveAll,
+        thumbnail: (file) => previews.thumbnail(file, server?.fileFor, peer),
         error: error,
         start: start,
         stop: stop,

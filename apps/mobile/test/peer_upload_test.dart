@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:synq_mobile/file_digest.dart';
 import 'package:synq_mobile/peer_client.dart';
 import 'package:synq_mobile/phone_host.dart';
 
@@ -66,4 +68,54 @@ void main() {
     expect(host.incoming, isEmpty);
     expect(host.fileCount, 1);
   });
+
+  test(
+    'pause preserves the scan and resumes at the confirmed upload offset',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('synq-gate-');
+      addTearDown(() => dir.delete(recursive: true));
+      final host = await PhoneHost.start(
+        address: InternetAddress.loopbackIPv4,
+        loadAsset: (_) async => [],
+      );
+      addTearDown(host.close);
+      final peer = await PeerClient.pairWithQr(host.qrUrl);
+      addTearDown(peer.close);
+      final file = File('${dir.path}/sample.bin');
+      final bytes = Uint8List(mib + 31)..last = 29;
+      await file.writeAsBytes(bytes);
+      final pause = TransferPause();
+      final scan = Completer<void>(), first = Completer<void>();
+      final offsets = <int>[];
+      final task = peer.upload(
+        file,
+        'sample.bin',
+        (offset) {
+          offsets.add(offset);
+          if (!first.isCompleted) {
+            pause.pause();
+            first.complete();
+          }
+        },
+        pause: pause,
+        onPreparing: (_) {
+          if (!scan.isCompleted) {
+            pause.pause();
+            scan.complete();
+          }
+        },
+      );
+      await scan.future;
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(host.incoming, isEmpty);
+      pause.resume();
+      await first.future;
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      expect(host.incoming.single['verifiedBytes'], mib);
+      pause.resume();
+      await task;
+      expect(offsets, [mib, bytes.length]);
+      expect(host.files.single['sha256'], sha256.convert(bytes).toString());
+    },
+  );
 }

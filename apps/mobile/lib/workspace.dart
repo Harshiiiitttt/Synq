@@ -3,7 +3,6 @@ part of 'dashboard.dart';
 const _label = TextStyle(
   fontSize: 16,
   fontWeight: FontWeight.w600,
-  color: ink,
   letterSpacing: -.25,
 );
 Duration _motion(BuildContext context) =>
@@ -18,7 +17,25 @@ class _Workspace extends StatefulWidget {
 
 class _WorkspaceState extends State<_Workspace> {
   Dashboard get data => widget.data;
-  int filter = 0;
+  int filter = 0, tab = 0;
+  bool? useGrid;
+  final selected = <String>{};
+  bool get waiting => !data.isClient && data.devices.isEmpty;
+  bool get pairingOnly => waiting && data.files.isEmpty && data.sending == null;
+  void _changeTab(int value) {
+    if (value == tab) return;
+    HapticFeedback.selectionClick();
+    setState(() => tab = value);
+  }
+
+  void _toggle(String id) {
+    HapticFeedback.lightImpact();
+    setState(() {
+      if (!selected.add(id)) selected.remove(id);
+    });
+  }
+
+  void _clear() => setState(selected.clear);
   String? sender;
   final scroll = ScrollController();
   final pairing = ValueNotifier<Dashboard?>(null);
@@ -33,6 +50,14 @@ class _WorkspaceState extends State<_Workspace> {
   @override
   void didUpdateWidget(_Workspace oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (selected.isNotEmpty) {
+      selected.retainAll(
+        data.files.where(_receivable).map((f) => f['id']).whereType<String>(),
+      );
+    }
+    if (sender != null && !data.connectedDevices.containsKey(sender)) {
+      sender = null;
+    }
     if (pairing.value != null) {
       final joined = data.devices.length > oldWidget.data.devices.length;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -42,6 +67,7 @@ class _WorkspaceState extends State<_Workspace> {
       });
     }
     if (data.sending != null && oldWidget.data.sending == null) {
+      tab = 0;
       filter = 0;
       sender = null;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -84,194 +110,238 @@ class _WorkspaceState extends State<_Workspace> {
     if (mounted) pairing.value = null;
   }
 
-  Future<void> _chooseSender() async {
-    final result = await showModalBottomSheet<String>(
-      context: context,
-      showDragHandle: true,
-      useSafeArea: true,
-      isScrollControlled: true,
-      builder: (sheet) => SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 18),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const Text('Devices', style: title),
-              const SizedBox(height: 8),
-              const Text(
-                'Filter the list by sender. Files you send are shared with everyone in the session.',
-                style: body,
-              ),
-              for (final entry in {
-                '': 'All devices',
-                ...data.connectedDevices,
-              }.entries)
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(entry.value),
-                  trailing: (sender ?? '') == entry.key
-                      ? const Icon(Icons.check, color: blue)
-                      : null,
-                  onTap: () => Navigator.pop(sheet, entry.key),
-                ),
-              if (data.localName != null)
-                Text('This device · ${data.localName}', style: body),
-            ],
-          ),
-        ),
-      ),
-    );
-    if (mounted && result != null) {
-      setState(() {
-        sender = result.isEmpty ? null : result;
-        filter = sender == null ? 0 : 2;
-      });
-    }
+  void _select(int i) {
+    if (i < 0 || i > 2 || (filter == i && sender == null)) return;
+    HapticFeedback.selectionClick();
+    setState(() {
+      filter = i;
+      sender = null;
+      selected.clear();
+    });
+    if (scroll.hasClients) scroll.jumpTo(0);
   }
 
-  void _select(int index) {
-    if (index < 0 || index > 2) return;
-    setState(() {
-      filter = index;
-      sender = null;
-    });
+  Widget _settings(bool devices) {
+    final c = context.colors;
+    final d = data;
+    return ListView(
+      padding: EdgeInsets.fromLTRB(
+        16,
+        12,
+        16,
+        MediaQuery.paddingOf(context).bottom + 98,
+      ),
+      children: [
+        Text(devices ? 'Connected devices' : 'More', style: title),
+        const SizedBox(height: 14),
+        if (devices) ...[
+          if (waiting)
+            const Text('Waiting for a device…', style: body)
+          else ...[
+            const Text(
+              'Tap a device to see its files. Files you send are shared with everyone in this session.',
+              style: body,
+            ),
+            for (final entry in data.connectedDevices.entries)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(Icons.devices_rounded, color: c.accent),
+                title: Text(entry.value),
+                trailing: const _Dot(),
+                onTap: () {
+                  _changeTab(0);
+                  setState(() {
+                    filter = 2;
+                    sender = entry.key;
+                    selected.clear();
+                  });
+                },
+              ),
+            if (d.connectedDevices.isEmpty)
+              for (final name
+                  in d.devices.isEmpty ? [d.peerTitle ?? 'Host'] : d.devices)
+                ListTile(
+                  leading: const Icon(Icons.devices_rounded),
+                  title: Text(name),
+                  trailing: const _Dot(),
+                ),
+          ],
+          if (d.localName != null)
+            Text('This device · ${d.localName}', style: body),
+          if (!d.isClient) ...[
+            const SizedBox(height: 20),
+            FilledButton.icon(
+              onPressed: _invite,
+              icon: const Icon(Icons.qr_code),
+              label: const Text('Pair another device'),
+            ),
+          ],
+        ] else ...[
+          if (d.openTrusted != null)
+            ListTile(
+              leading: const Icon(Icons.devices),
+              title: const Text('Trusted devices'),
+              onTap: d.openTrusted,
+            ),
+          if (d.fingerprint != null)
+            ListTile(
+              leading: const Icon(Icons.lock_outline),
+              title: const Text('Verify connection'),
+              onTap: () => d._verify(context),
+            ),
+          if (d.openUpdate != null)
+            ListTile(
+              leading: const Icon(Icons.system_update_alt),
+              title: Text('Update available · ${d.updateVersion}'),
+              onTap: d.openUpdate,
+            ),
+          ListTile(
+            leading: const Icon(Icons.help_outline),
+            title: const Text('Help'),
+            onTap: () => d._help(context),
+          ),
+          const Divider(),
+          ListTile(
+            leading: const Icon(Icons.power_settings_new),
+            title: Text(d.isClient ? 'Disconnect' : 'End session'),
+            onTap: d.busy ? null : d.stop,
+          ),
+        ],
+      ],
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final d = data;
-    final waiting = !d.isClient && d.devices.isEmpty;
-    final showPair = waiting && d.files.isEmpty && d.sending == null;
-    final names = d.devices;
-    final connectedName = d.isClient && names.length <= 1
-        ? d.peerTitle ?? 'Host'
-        : names.length == 1
-        ? names.first
-        : '${names.length} devices';
-    final selected = sender != null && d.connectedDevices.containsKey(sender)
-        ? sender
-        : null;
-    return Column(
-      children: [
-        Expanded(
-          child: SingleChildScrollView(
-            controller: scroll,
-            padding: const EdgeInsets.fromLTRB(20, 12, 20, 18),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (showPair)
-                  _FadeSlideIn(child: _Pairing(data: d))
-                else ...[
-                  Row(
-                    children: [
-                      Expanded(
-                        child: InkWell(
-                          onTap: d.connectedDevices.isEmpty
-                              ? null
-                              : _chooseSender,
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 10),
-                            child: Row(
-                              children: [
-                                if (!waiting) ...[
-                                  TweenAnimationBuilder<double>(
-                                    key: ValueKey(names.length),
-                                    tween: Tween(begin: 0, end: 1),
-                                    duration: _motion(context),
-                                    curve: Curves.easeOutBack,
-                                    builder: (_, v, child) =>
-                                        Transform.scale(scale: v, child: child),
-                                    child: const Icon(
-                                      Icons.check_circle_outline_rounded,
-                                      size: 21,
-                                      color: Color(0xff087458),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 10),
-                                ],
-                                Expanded(
-                                  child: Text(
-                                    waiting
-                                        ? 'Waiting for a device…'
-                                        : connectedName,
-                                    style: _label,
-                                  ),
-                                ),
-                                if (d.connectedDevices.isNotEmpty)
-                                  const Icon(Icons.expand_more, color: muted),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                      if (!d.isClient)
-                        IconButton(
-                          onPressed: _invite,
-                          tooltip: 'Pair another device',
-                          icon: const Icon(
-                            Icons.person_add_alt_1_outlined,
-                            color: blue,
-                          ),
-                        ),
-                    ],
-                  ),
-                  const Divider(height: 28),
-                  _Transfers(
-                    data: d,
-                    filter: filter,
-                    select: _select,
-                    sender: selected,
-                  ),
-                ],
+    final bottom = MediaQuery.paddingOf(context).bottom;
+    final transfers = tab == 0 && !pairingOnly;
+    final compact = MediaQuery.sizeOf(context).height < 480;
+    final grid =
+        useGrid ??
+        (!compact && MediaQuery.textScalerOf(context).scale(13) <= 17);
+    final combined =
+        compact && transfers && MediaQuery.sizeOf(context).width >= 650;
+    final header = _Header(data: d, devices: () => _changeTab(1));
+    final controls = Padding(
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 12),
+      child: Row(
+        spacing: 10,
+        children: [
+          Expanded(child: _Segments(filter, _select)),
+          _ViewMode(grid, (value) {
+            if (value == grid) return;
+            HapticFeedback.selectionClick();
+            setState(() => useGrid = value);
+          }),
+        ],
+      ),
+    );
+    return GestureDetector(
+      onHorizontalDragEnd: transfers
+          ? (details) {
+              final speed = details.primaryVelocity ?? 0;
+              if (speed.abs() > 110) _select(filter + (speed < 0 ? 1 : -1));
+            }
+          : null,
+      child: Stack(
+        children: [
+          Column(
+            children: [
+              if (combined)
+                Row(
+                  children: [
+                    Expanded(child: header),
+                    Expanded(child: controls),
+                  ],
+                )
+              else ...[
+                header,
+                if (transfers) controls,
               ],
-            ),
-          ),
-        ),
-        if (!showPair)
-          SafeArea(
-            top: false,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 10, 20, 14),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (!waiting && d.devices.length > 1)
-                    const Padding(
-                      padding: EdgeInsets.only(bottom: 6),
-                      child: Text(
-                        'Shared with everyone in this session',
-                        style: TextStyle(fontSize: 13, color: muted),
-                      ),
-                    ),
-                  SizedBox(
-                    width: double.infinity,
-                    child: _PressFeedback(
-                      enabled: !d.busy,
-                      child: FilledButton.icon(
-                        onPressed: d.busy
-                            ? null
-                            : waiting
-                            ? _invite
-                            : d.send,
-                        icon: Icon(waiting ? Icons.qr_code : Icons.add),
-                        label: Text(
-                          waiting
-                              ? 'Pair a device'
-                              : d.busy
-                              ? (d.sending == null
-                                    ? 'Selecting files…'
-                                    : 'Sharing…')
-                              : 'Send files',
+              Expanded(
+                child: tab != 0
+                    ? _settings(tab == 1)
+                    : pairingOnly
+                    ? SingleChildScrollView(
+                        padding: EdgeInsets.fromLTRB(20, 12, 20, bottom + 96),
+                        child: _FadeSlideIn(child: _Pairing(data: d)),
+                      )
+                    : AnimatedSwitcher(
+                        duration: motion(context, 180),
+                        switchInCurve: Curves.easeOutCubic,
+                        transitionBuilder: (child, a) => FadeTransition(
+                          opacity: a,
+                          child: SlideTransition(
+                            position: Tween(
+                              begin: const Offset(0, .03),
+                              end: Offset.zero,
+                            ).animate(a),
+                            child: child,
+                          ),
+                        ),
+                        child: _Transfers(
+                          key: ValueKey(grid),
+                          state: this,
+                          grid: grid,
                         ),
                       ),
+              ),
+            ],
+          ),
+          if (bottom > 0)
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              height: bottom + 12,
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        context.colors.app.withValues(alpha: 0),
+                        context.colors.app,
+                        context.colors.app,
+                      ],
+                      stops: const [0, .5, 1],
                     ),
                   ),
-                ],
+                ),
               ),
             ),
+          if (transfers)
+            Positioned(
+              left: 16,
+              right: 16,
+              bottom: bottom + 84,
+              child: _Actions(
+                count: selected.length,
+                clear: _clear,
+                save: d.savingAll
+                    ? null
+                    : () {
+                        d.saveSelection?.call(Set.of(selected));
+                        _clear();
+                      },
+                send: d.busy
+                    ? null
+                    : waiting
+                    ? _invite
+                    : d.send,
+                waiting: waiting,
+              ),
+            ),
+          Positioned(
+            left: 16,
+            right: 16,
+            bottom: bottom + 12,
+            child: _Segments(tab, _changeTab, deviceCount: d.devices.length),
           ),
-      ],
+        ],
+      ),
     );
   }
 }

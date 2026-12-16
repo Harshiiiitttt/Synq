@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'peer_client.dart';
+import 'synq_theme.dart';
 
 const _remoteLimit = 16 * 1024 * 1024;
 
@@ -85,46 +86,81 @@ class FilePreviews {
     }
   }
 
-  Widget? build(
+  // Share a bounded set of decoded preview requests between the scrolling
+  // gallery and the sheet. Serialize reads so a gallery can't flood the host.
+  final _cache = <String, Future<Object?>>{};
+  Future<void> _tail = Future.value();
+  Future<Object?> _preview(
     Map<String, dynamic> file,
     File Function(String)? local,
     PeerClient? peer,
   ) {
-    if (_kind(file['name'] as String) == null ||
+    final id = file['id'] as String;
+    final previous = _cache.remove(id);
+    if (previous != null) return _cache[id] = previous;
+    final result = _tail
+        .then((_) => _load(file, local, peer))
+        .catchError((Object _) => null);
+    _tail = result.then((value) {
+      if (value is Uint8List && value.length > 512 * 1024) {
+        if (_cache[id] == result) _cache.remove(id);
+      }
+    });
+    if (_cache.length >= 24) _cache.remove(_cache.keys.first);
+    return _cache[id] = result;
+  }
+
+  Widget? thumbnail(
+    Map<String, dynamic> file,
+    File Function(String)? local,
+    PeerClient? peer,
+  ) {
+    if (_kind(file['name']) != 'image') return null;
+    return build(file, local, peer, thumbnail: true);
+  }
+
+  Widget? build(
+    Map<String, dynamic> file,
+    File Function(String)? local,
+    PeerClient? peer, {
+    bool thumbnail = false,
+  }) {
+    final kind = _kind(file['name']);
+    if (kind == null ||
         file.containsKey('verifiedBytes') ||
         file['failed'] == true) {
       return null;
     }
     return FutureBuilder<Object?>(
-      future: _load(file, local, peer).catchError((Object _) => null),
+      future: _preview(file, local, peer),
       builder: (context, snapshot) {
-        final data = snapshot.data;
-        return AnimatedSize(
-          duration: MediaQuery.disableAnimationsOf(context)
-              ? Duration.zero
-              : const Duration(milliseconds: 220),
-          curve: Curves.easeOutCubic,
-          child: switch (data) {
-            Uint8List bytes => Padding(
-              padding: const EdgeInsets.only(bottom: 16),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(12),
-                child: Image.memory(
-                  bytes,
-                  height: 176,
-                  fit: BoxFit.contain,
-                  semanticLabel: 'File preview',
-                  errorBuilder: (_, _, _) => const SizedBox.shrink(),
-                ),
-              ),
-            ),
-            String text when text.isNotEmpty => Padding(
-              padding: const EdgeInsets.only(bottom: 16),
-              child: Text(text, maxLines: 5, overflow: TextOverflow.ellipsis),
-            ),
-            _ => const SizedBox.shrink(),
-          },
+        final fallback = Center(
+          child: Icon(
+            switch (kind) {
+              'image' => Icons.image_outlined,
+              'video' => Icons.movie_outlined,
+              'pdf' => Icons.picture_as_pdf_outlined,
+              _ => Icons.description_outlined,
+            },
+            size: thumbnail ? 26 : 36,
+            color: context.colors.muted,
+          ),
         );
+        return switch (snapshot.data) {
+          Uint8List bytes => Image.memory(
+            bytes,
+            fit: thumbnail ? BoxFit.cover : BoxFit.contain,
+            semanticLabel: 'File preview',
+            errorBuilder: (_, _, _) => fallback,
+          ),
+          String text when text.isNotEmpty => Padding(
+            padding: const EdgeInsets.all(14),
+            child: SingleChildScrollView(
+              child: Text(text, style: context.colors.text(13)),
+            ),
+          ),
+          _ => fallback,
+        };
       },
     );
   }

@@ -389,6 +389,7 @@ class PhoneHost {
     File file,
     String name,
     void Function(int bytes) onProgress, {
+    TransferPause? pause,
     bool Function()? cancelled,
   }) async {
     final id = _token();
@@ -416,7 +417,7 @@ class PhoneHost {
           }
           entry.offset = total;
           onProgress(total);
-        });
+        }, pause: pause);
         if (cancelled?.call() == true) throw _Problem(409, 'Cancelled.');
         if (entry.offset != size) throw _Problem(409, 'The file changed.');
         if (_closed || _online.isEmpty) {

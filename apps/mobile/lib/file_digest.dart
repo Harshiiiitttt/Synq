@@ -14,9 +14,25 @@ Future<String> chunkDigest(Uint8List bytes) async {
   return Isolate.run(() => sha256.convert(bytes).toString());
 }
 
-// Keep file scans off the isolate serving TLS, including during simultaneous
-// local sharing and remote uploads. A single reusable buffer bounds memory.
-String _scan(String path, SendPort? progress) {
+/// Gate file preparation and network writes without dropping the current offset.
+class TransferPause {
+  Completer<void>? _gate;
+  bool get paused => _gate != null;
+  void pause() => _gate ??= Completer<void>();
+  Future<void> wait() async {
+    while (_gate != null) {
+      await _gate!.future;
+    }
+  }
+
+  void resume() {
+    _gate?.complete();
+    _gate = null;
+  }
+}
+
+// Scan off the TLS isolate using a single bounded buffer.
+Future<String> _scan(String path, SendPort? progress) async {
   final file = File(path).openSync();
   try {
     final buffer = Uint8List(512 * 1024);
@@ -29,6 +45,10 @@ String _scan(String path, SendPort? progress) {
       sink.addSlice(buffer, 0, n, false);
       total += n;
       progress?.send(total);
+      // Yield to isolate control messages every 4 MiB during preparation.
+      if (progress != null && total % (4 * 1024 * 1024) == 0) {
+        await Future<void>.delayed(Duration.zero);
+      }
     }
     sink.close();
     return output.value.toString();
@@ -47,16 +67,20 @@ class _Result implements Sink<Digest> {
 
 Future<String> fileDigest(String path) => Isolate.run(() => _scan(path, null));
 
-void _prepare((String, SendPort) job) {
+void _prepare((String, SendPort) job) async {
   final (path, port) = job;
   try {
-    port.send(_scan(path, port));
+    port.send(await _scan(path, port));
   } catch (error) {
     port.send(FileSystemException(error.toString(), path));
   }
 }
 
-Future<String> prepareDigest(String path, void Function(int) progress) async {
+Future<String> prepareDigest(
+  String path,
+  void Function(int) progress, {
+  TransferPause? pause,
+}) async {
   final events = ReceivePort();
   Isolate? worker;
   try {
@@ -67,6 +91,14 @@ Future<String> prepareDigest(String path, void Function(int) progress) async {
       onError: events.sendPort,
     );
     await for (final event in events) {
+      if (pause != null && pause.paused) {
+        final capability = worker.pause();
+        try {
+          await pause.wait();
+        } finally {
+          worker.resume(capability);
+        }
+      }
       if (event is int) {
         progress(event);
       } else if (event is String) {

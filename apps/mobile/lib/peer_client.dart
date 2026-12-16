@@ -312,6 +312,7 @@ class PeerClient {
     File file,
     String name,
     void Function(int sentBytes) onProgress, {
+    TransferPause? pause,
     bool Function()? cancelled,
     void Function(int bytes)? onPreparing,
   }) async {
@@ -324,7 +325,10 @@ class PeerClient {
       }
       prepared = total;
       onPreparing?.call(prepared);
-    });
+    }, pause: pause);
+    if (_closed || cancelled?.call() == true) {
+      throw PeerClientException('Cancelled.');
+    }
     if (prepared != size) throw PeerClientException('The source file changed.');
     final transferId = _hexId();
     final manifestResp = await _sendJson(
@@ -341,6 +345,7 @@ class PeerClient {
     try {
       await reader.setPosition(offset);
       while (true) {
+        if (pause != null && pause.paused) await pause.wait();
         if (_closed || cancelled?.call() == true) {
           await _cancelTransfer(transferId);
           throw PeerClientException('Cancelled.');
