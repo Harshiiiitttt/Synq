@@ -7,6 +7,7 @@ import 'package:flutter_file_dialog/flutter_file_dialog.dart';
 import 'package:file_picker/file_picker.dart';
 
 import 'dashboard.dart';
+import 'file_digest.dart';
 import 'file_preview.dart';
 import 'android_updates.dart';
 import 'lan_discovery.dart';
@@ -17,7 +18,19 @@ import 'send_queue.dart';
 import 'smart_transfer.dart';
 import 'trust_store.dart';
 
-void main() => runApp(const SynqApp());
+void main() {
+  if (Platform.isAndroid) {
+    const channel = MethodChannel('synq/digest');
+    nativeDigest = (data) async {
+      final result = await channel.invokeMethod<Uint8List>('sha256', data);
+      if (result == null || result.length != 32) {
+        throw StateError('Invalid digest');
+      }
+      return result;
+    };
+  }
+  runApp(const SynqApp());
+}
 
 class SynqApp extends StatelessWidget {
   const SynqApp({super.key});

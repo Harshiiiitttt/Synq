@@ -104,7 +104,21 @@
   color: white; background: #205bea; font-size: .88rem; letter-spacing: normal; box-shadow: 0 4px 0 #94b4fc,0 8px 0 #c0d6ff; }
 .send-plane { position: fixed; left: 0; top: 0; width: 46px; offset-rotate: auto 32deg; pointer-events: none; z-index: 7; }
 @media (min-width: 841px) {
-  .rail { position: sticky; top: 0; align-self: start; min-height: calc(100dvh - var(--bar) - 1px); max-height: 100dvh; overflow: auto; }
+  #root:has(.workspace) { display: flex; flex-direction: column; height: 100dvh; }
+  .workspace { flex: 1; min-height: 0; grid-template-rows: minmax(0,1fr); }
+  .rail, .content { overflow-y: auto; overscroll-behavior: contain; }
+  .rail { padding-bottom: 18px; }
+  .content { scrollbar-gutter: stable; padding-top: 0; }
+  .transfer-header { position: sticky; top: 0;
+    padding: 22px 0 14px; background: var(--paper); z-index: 2; }
+  .list-toolbar { margin-top: 8px; }
+  .files .row { padding-block: 11px; }
+  .files .row:not(:hover):not(:focus-within) .pick:not(:checked) { opacity: .48; }
+  .files .download { background: transparent; color: var(--blue); }
+  .files .download:hover { background: var(--quiet); }
+  .meter { padding-top: 18px; }
+  .session-info { flex-shrink: 0; }
+  .workspace .session-info button { padding-block: 9px; }
   .rail aside { flex-shrink: 0; }
   .rail .pair-content:has(.qr-frame) { gap: 0; }
   .rail .qr-frame { width: clamp(164px, 23vh, 224px); margin-top: 16px; }
@@ -118,8 +132,8 @@
   .list-toolbar { padding-bottom: 16px; border-bottom: 1px solid var(--line); }
 }
 @media (min-width: 641px) {
-  dialog[open]:has(.smart-transfer) { height: 100dvh; max-height: 100dvh; margin: 0 0 0 auto; border-radius: 0; }
-  dialog:has(.smart-transfer)::backdrop { backdrop-filter: none; background: #10192830; }
+  dialog[open]:has(.smart-transfer) { width: min(450px, 95vw); max-height: calc(100dvh - 36px); margin: auto 20px auto auto; border-radius: 20px; border: 1px solid var(--line); }
+  dialog:has(.smart-transfer)::backdrop { backdrop-filter: none; background: #1019281c; }
 }
 @media (max-width: 840px) {
   .workspace { padding-bottom: calc(100px + env(safe-area-inset-bottom)); max-width: 100%; min-height: 0; }
@@ -240,4 +254,38 @@
 @keyframes scan-frame { 0%,100% { opacity: .12; } 50% { opacity: .5; } }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+.queue { display: grid; gap: 10px; }
+.queue > li { border: 1px solid var(--line); padding: 0 16px 16px; border-radius: 14px; background: var(--tint); }
+.queue > li[data-stage="sending"] { border-color: color-mix(in srgb, var(--blue) 28%, var(--line)); background: color-mix(in srgb, var(--blue) 4%, var(--paper)); }
+.queue .row { padding-block: 14px; }
+.queue-percent { color: var(--blue); font: 600 .94rem var(--mono); }
+.queue progress, .phase-progress progress { height: 7px; }
+progress::-webkit-progress-bar { background: var(--quiet); }
+progress::-webkit-progress-value { border-radius: 12px; }
+.sender-group .group-size { margin-left: auto; font-size: .8rem; font-variant-numeric: tabular-nums; }
+.sender-group summary > svg { margin-left: 2px; }
+.sender-group summary strong { letter-spacing: -.02em; }
+.smart-transfer h2 { font-size: 1.16rem; }
+.smart-transfer .detail-file { padding-top: 17px; border-top: 1px solid var(--line); }
+.smart-transfer .detail-file strong { font-size: 1.04rem; letter-spacing: -.02em; }
+.smart-transfer .rate {
+  background: linear-gradient(116deg, #142447, #173e86);
+  color: white; border-radius: 15px; padding: 18px 20px;
+}
+.smart-transfer .rate p, .smart-transfer .rate figcaption { color: #cedefc; }
+.smart-transfer .rate strong { margin-top: 3px; font: 580 1.84rem "Geist Variable",sans-serif; font-variant-numeric: tabular-nums; }
+.rate .speed-graph svg { height: 88px; background: repeating-linear-gradient(to bottom, #ffffff1a 0 1px, transparent 1px 22px); }
+.smart-transfer .metrics { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px; padding: 4px 0; }
+.smart-transfer .metrics dt { font-size: .8rem; }
+.smart-transfer .metrics dd { font-size: .94rem; margin-top: 2px; }
+.smart-transfer .metrics + p { padding-top: 14px; border-top: 1px solid var(--line); }
+@media (max-width: 640px) {
+  .sender-group .group-size, .queue .file-trigger > svg, .queue-percent { display: none; }
+  .sender-group summary > svg { margin-left: auto; }
+  .queue > li { padding-inline: 10px; }
+  .queue .row { gap: 4px; }
+  .queue .stage { font-size: .74rem; }
+  .queue .file-trigger { flex-basis: 118px; }
+  .smart-transfer .rate { padding: 14px 16px; }
 }

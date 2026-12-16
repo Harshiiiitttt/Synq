@@ -10,6 +10,8 @@ import android.os.ResultReceiver
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import io.flutter.plugin.common.StandardMethodCodec
+import java.security.MessageDigest
 
 class MainActivity : FlutterActivity() {
     private var linkChannel: MethodChannel? = null
@@ -31,6 +33,16 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        val messenger = flutterEngine.dartExecutor.binaryMessenger
+        MethodChannel(messenger, "synq/digest", StandardMethodCodec.INSTANCE,
+            messenger.makeBackgroundTaskQueue()).setMethodCallHandler { call, result ->
+            val bytes = call.arguments as? ByteArray
+            if (call.method == "sha256" && bytes != null) {
+                result.success(MessageDigest.getInstance("SHA-256").digest(bytes))
+            } else {
+                result.notImplemented()
+            }
+        }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "synq/updates")
             .setMethodCallHandler { call, result ->
                 when (call.method) {

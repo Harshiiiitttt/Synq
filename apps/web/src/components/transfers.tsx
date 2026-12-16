@@ -5,7 +5,7 @@ import { progressBytes, type useTransferQueue } from "../use-transfer-queue";
 import { Button, buttonVariants } from "./ui/button";
 
 import { Modal } from "./session-tools";
-import { formatBytes, SmartTransfer } from "./smart-transfer";
+import { formatBytes, SmartTransfer, timeLeft } from "./smart-transfer";
 
 const IMAGE_THUMB_RE = /\.(png|webp|gif|avif|jpe?g|svg)$/i;
 const MAX_THUMB_BYTES = 15 * 1024 * 1024;
@@ -52,11 +52,12 @@ function QueueList({ queue, open }: { queue: Queue; open: (id: string) => void }
               <FileIcon name={item.name} />
               <span className="file-info">
                 <strong>{item.name}</strong>
-                <small className="stage">{item.stage} · {formatBytes(progressBytes(item))} of {formatBytes(item.size)}
-                  {item.stage === "sending" && item.speed > 0 &&
-                    " · " + formatBytes(item.speed) + "/s · " + Math.ceil((item.size - item.loaded) / item.speed) + "s left"}
+                <small className="stage">{item.stage === "sending" && item.loaded === item.size ? "Verifying" : item.stage} · {formatBytes(progressBytes(item))} of {formatBytes(item.size)}
+                  {item.stage === "sending" && item.loaded < item.size && item.speed > 0 &&
+                    " · " + formatBytes(item.speed) + "/s · " + timeLeft((item.size - item.loaded) / item.speed)}
                 </small>
               </span>
+              <span className="queue-percent">{Math.floor(progressBytes(item) * 100 / (item.size || 1))}%</span>
               <ChevronRight size={16} />
             </button>
             {item.stage === "sending" && item.loaded < item.size &&
@@ -196,6 +197,7 @@ export function Transfers({ files, queue, devices, name, heading, sendButton, se
           </span>
           <strong>{group.label}{key === "self" && <small> · {name}</small>}</strong>
           <span className="sender-count">{group.rows.length}</span>
+          <small className="group-size">{formatBytes(group.rows.reduce((total, f) => total + f.size, 0))}</small>
           <ChevronRight size={16} />
         </summary>
         {!group.rows.length && <p>{key === "self" ? "No files sent yet" : "No files received yet"}</p>}

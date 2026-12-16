@@ -7,6 +7,11 @@ import { Button, buttonVariants } from "./ui/button";
 import "./smart-transfer.css";
 import { FilePreview } from "./file-preview";
 
+export function timeLeft(seconds: number) {
+  const n = Math.max(1, Math.ceil(seconds));
+  return n < 60 ? n + "s left" : Math.floor(n / 60) + "m " + n % 60 + "s left";
+}
+
 export function formatBytes(bytes: number) {
   if (bytes < 1024) return Math.round(bytes) + " B";
   const power = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), 3);
@@ -21,12 +26,12 @@ function SpeedGraph({ samples }: { samples: number[] }) {
     <svg viewBox="0 0 360 80" preserveAspectRatio="none" aria-hidden="true">
       <defs>
         <linearGradient id="speed-fade" x2="0" y2="1">
-          <stop stopColor="#2464ef" stopOpacity=".26" />
+          <stop stopColor="#80c5ff" stopOpacity=".26" />
           <stop offset="1" stopColor="#2464ef" stopOpacity="0" />
         </linearGradient>
       </defs>
       <path d={path + "V80H0Z"} fill="url(#speed-fade)" />
-      <path d={path} fill="none" stroke="#205bea" strokeWidth="2" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+      <path d={path} fill="none" stroke="#8ddcff" strokeWidth="2" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
     </svg>
     <figcaption>Last {samples.length} chunks · Peak {formatBytes(max)}/s</figcaption>
   </figure>;
@@ -37,13 +42,14 @@ function Measurements({ data, bytes, live }: { data: UploadStats; bytes: number;
   const rate = live ? last : data.activeMs > 0 ? bytes * 1000 / data.activeMs : null;
   return <>
     <div className="rate">
-      <p>{live ? "Latest upload speed" : "Average upload speed"}</p>
+      <p>{live ? "Upload speed" : "Average upload speed"}</p>
       <strong>{rate ? formatBytes(rate) + "/s" : "—"}</strong>
       <SpeedGraph samples={data.samples} />
     </div>
     <dl className="metrics">
+      {live && data.activeMs > 0 && <div><dt>Average speed</dt><dd>{formatBytes(bytes * 1000 / data.activeMs)}/s</dd></div>}
       <div><dt>Transfer mode</dt><dd>{data.mode ?? "Unspecified"}</dd></div>
-      <div><dt>Active upload time</dt><dd>{data.activeMs < 1000 ? Math.ceil(data.activeMs) + " ms" : (data.activeMs / 1000).toFixed(1) + " s"}</dd></div>
+      <div><dt>Active time</dt><dd>{data.activeMs < 1000 ? Math.ceil(data.activeMs) + " ms" : (data.activeMs / 1000).toFixed(1) + " s"}</dd></div>
       <div><dt>Verified chunks</dt><dd>{data.chunks}</dd></div>
       <div><dt>Last chunk</dt><dd>{data.lastChunkBytes ? formatBytes(data.lastChunkBytes) : "—"}</dd></div>
       <div><dt>Resumes</dt><dd>{data.resumes}</dd></div>
@@ -77,18 +83,18 @@ export function SmartTransfer({ file, item, local, close }: Props) {
   const received = file && !file.isOwn;
   const bytes = done ? size : item ? progressBytes(item) : 0;
   const preparing = !done && item?.stage === "preparing";
-  const live = !done && item?.stage === "sending";
+  const live = !done && item?.stage === "sending" && bytes < size;
   return <Modal title="Smart Transfer" close={close}>
     <div className="smart-transfer">
       <h2><Activity size={21} /> Smart Transfer</h2>
       <div className="detail-file">
         <strong dir="auto">{name}</strong>
-        <p>{formatBytes(size)} · {done ? received ? "From " + (file.sender || "another device") : "Sent by you" : item?.stage}</p>
+        <p>{formatBytes(size)} · {done ? received ? "From " + (file.sender || "another device") : "Sent by you" : item?.stage === "sending" && !live ? "Verifying file" : item?.stage}</p>
       </div>
       {done && <FilePreview name={name} size={size} local={local} url={received ? "/api/files/" + id : undefined} />}
       {!done && item && <>
         <div className="phase-progress">
-          <p><span>{formatBytes(bytes)} {preparing ? "checked locally" : "verified"}{live && item.speed > 0 && bytes < size && " · " + Math.ceil((size - bytes) / item.speed) + "s left"}</span>
+          <p><span>{formatBytes(bytes)} {preparing ? "checked locally" : "verified"}{live && item.speed > 0 && bytes < size && " · " + timeLeft((size - bytes) / item.speed)}</span>
             <strong>{Math.floor(bytes * 100 / (size || 1))}%</strong></p>
           <progress key={item.stage} aria-label={preparing ? "Bytes checked locally" : "Verified bytes"} max={size || 1} value={bytes} />
         </div>

@@ -1,13 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
 
-import 'package:crypto/crypto.dart';
-
 import 'lan_discovery.dart';
+import 'file_digest.dart';
 import 'session_tls.dart';
 import 'trust_store.dart';
 
@@ -100,6 +98,13 @@ class _Entry {
   String hash;
   final _Stats? stats;
   int offset = 0;
+  RandomAccessFile? writer;
+  Future<void> closeWriter() async {
+    final open = writer;
+    writer = null;
+    await open?.close();
+  }
+
   bool failed = false;
   // True when [file] belongs to the user, not to this session's folder.
   bool borrowed = false;
@@ -308,6 +313,7 @@ class PhoneHost {
     await _server.close(force: true);
     await Future.wait(_locks.values.map((lock) => lock.future));
     _guests.clear();
+    await Future.wait(_pending.values.map((entry) => entry.closeWriter()));
     _pending.clear();
     _published.clear();
     if (await _directory.exists()) await _directory.delete(recursive: true);
@@ -403,16 +409,14 @@ class PhoneHost {
       );
       try {
         // Only read the file to fingerprint it. Downloads stream from it later.
-        final stream = file.openRead().map((bytes) {
+        entry.hash = await prepareDigest(file.path, (total) {
           if (cancelled?.call() == true) throw _Problem(409, 'Cancelled.');
-          if (_closed || entry.offset + bytes.length > size) {
+          if (_closed || total > size) {
             throw _Problem(409, 'The session ended or the file changed.');
           }
-          entry.offset += bytes.length;
-          onProgress(entry.offset);
-          return bytes;
+          entry.offset = total;
+          onProgress(total);
         });
-        entry.hash = (await sha256.bind(stream).single).toString();
         if (cancelled?.call() == true) throw _Problem(409, 'Cancelled.');
         if (entry.offset != size) throw _Problem(409, 'The file changed.');
         if (_closed || _online.isEmpty) {
@@ -447,7 +451,9 @@ class PhoneHost {
       final data = await _route(request);
       if (data != null) {
         response.headers.contentType = ContentType.json;
-        response.write(jsonEncode(data));
+        final payload = utf8.encode(jsonEncode(data));
+        response.contentLength = payload.length;
+        response.add(payload);
       }
     } catch (error) {
       final problem = switch (error) {
@@ -711,6 +717,7 @@ class PhoneHost {
     if (action == null && r.method == 'DELETE') {
       if (done != null) throw _Problem(409, 'Already sent.');
       if (entry != null) {
+        await entry.closeWriter();
         await entry.file.delete();
         _pending.remove(id);
       }
@@ -755,7 +762,7 @@ class PhoneHost {
         min(4 * 1024 * 1024, entry.size - entry.offset),
         checksum: checksum,
       );
-      final out = await entry.file.open(mode: FileMode.append);
+      final out = entry.writer ??= await entry.file.open(mode: FileMode.append);
       try {
         // Append starts at EOF. Only a failed write should leave a partial tail.
         if (await out.position() != entry.offset) {
@@ -763,14 +770,16 @@ class PhoneHost {
           await out.setPosition(entry.offset);
         }
         await out.writeFrom(bytes);
-        // Closing each write keeps the session's verified offset resumable.
+        // Keep the handle between chunks. Flush on a checkpoint or completion.
         final end = entry.offset + bytes.length;
         if (end == entry.size ||
             end ~/ _syncInterval != entry.offset ~/ _syncInterval) {
           await out.flush();
         }
-      } finally {
-        await out.close();
+        if (end == entry.size) await entry.closeWriter();
+      } catch (_) {
+        await entry.closeWriter();
+        rethrow;
       }
       entry.offset += bytes.length;
       entry.stats!.acknowledge(bytes.length);
@@ -778,7 +787,7 @@ class PhoneHost {
     }
     if (r.method == 'POST' && action == '/complete') {
       if (entry.offset != entry.size) throw _Problem(409, 'Missing chunks.');
-      if (await _fileHash(entry.file.path) != entry.hash) {
+      if (await fileDigest(entry.file.path) != entry.hash) {
         entry.failed = true;
         throw _Problem(422, 'File checksum verification failed.');
       }
@@ -860,17 +869,6 @@ class PhoneHost {
   }
 }
 
-Future<String> _fileHash(String path) => Isolate.run(() async {
-  return (await sha256.bind(File(path).openRead()).single).toString();
-});
-
-Future<String> _chunkHash(Uint8List bytes) {
-  if (bytes.length < 256 * 1024) {
-    return Future.value(sha256.convert(bytes).toString());
-  }
-  return Isolate.run(() => sha256.convert(bytes).toString());
-}
-
 Future<Uint8List> _read(HttpRequest r, int limit, {String? checksum}) async {
   final length = r.contentLength;
   if (length > limit) throw _Problem(413, 'Request too large.');
@@ -894,7 +892,7 @@ Future<Uint8List> _read(HttpRequest r, int limit, {String? checksum}) async {
   }
   final data = buffer ?? parts!.takeBytes();
   if (checksum != null &&
-      (received == 0 || await _chunkHash(data) != checksum)) {
+      (received == 0 || await chunkDigest(data) != checksum)) {
     throw _Problem(422, 'Chunk checksum verification failed.');
   }
   return data;

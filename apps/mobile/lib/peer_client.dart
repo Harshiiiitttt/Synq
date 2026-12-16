@@ -6,6 +6,7 @@ import 'dart:math';
 import 'package:crypto/crypto.dart';
 
 import 'trust_store.dart';
+import 'file_digest.dart';
 
 final _rng = Random.secure();
 const _mib = 1024 * 1024;
@@ -317,15 +318,13 @@ class PeerClient {
     if (_closed) throw PeerClientException('Disconnected.');
     final size = await file.length();
     var prepared = 0;
-    final source = file.openRead().map((bytes) {
+    final digest = await prepareDigest(file.path, (total) {
       if (_closed || cancelled?.call() == true) {
         throw PeerClientException('Cancelled.');
       }
-      prepared += bytes.length;
+      prepared = total;
       onPreparing?.call(prepared);
-      return bytes;
     });
-    final digest = (await sha256.bind(source).single).toString();
     if (prepared != size) throw PeerClientException('The source file changed.');
     final transferId = _hexId();
     final manifestResp = await _sendJson(
@@ -354,7 +353,7 @@ class PeerClient {
         }
         final chunkHash = chunk.length == size
             ? digest
-            : sha256.convert(chunk).toString();
+            : await chunkDigest(chunk);
         final timer = Stopwatch()..start();
         final req = await _http.openUrl(
           'PUT',
@@ -443,8 +442,7 @@ class PeerClient {
     try {
       await resp.pipe(outFile.openWrite());
       if (expectedHash != null && expectedHash.length == 64) {
-        final actual = (await sha256.bind(outFile.openRead()).single)
-            .toString();
+        final actual = await fileDigest(outFile.path);
         if (actual != expectedHash) {
           throw PeerClientException(
             'Downloaded file failed SHA-256 verification.',
