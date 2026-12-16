@@ -153,14 +153,45 @@ export function DiscoveredList({ devices }: { devices: DiscoveredDevice[] }) {
   );
 }
 
-export function DeviceRow({ device, active, filter }: { device: Pick<ConnectedDevice, "name" | "role">; active?: boolean; filter?: () => void }) {
-  const Icon = /ipad|tablet/i.test(device.name) ? Tablet : /android|phone|ios|nothing|pixel|galaxy|^sm-/i.test(device.name) ? Smartphone : Laptop;
-  return <li className="row">
-    {filter && <button className="peer-filter" aria-label={"Filter files from " + device.name} aria-pressed={active} onClick={filter} />}
-    <span className="device-icon"><Icon size={22} /></span>
-    <div className="file-info"><strong>{device.name}</strong><small>{device.role === "host" ? "Host" : "Connected"}</small></div>
-    <span className="dot" />
-  </li>;
+export function DeviceRow({
+  device,
+  active,
+  filter,
+  fileCount,
+  pulse,
+}: {
+  device: Pick<ConnectedDevice, "name" | "role">;
+  active?: boolean;
+  filter?: () => void;
+  fileCount?: number;
+  pulse?: boolean;
+}) {
+  const Icon = /ipad|tablet/i.test(device.name)
+    ? Tablet
+    : /android|phone|ios|nothing|pixel|galaxy|^sm-/i.test(device.name)
+      ? Smartphone
+      : Laptop;
+  const sub = typeof fileCount === "number"
+    ? (fileCount === 1 ? "1 file" : `${fileCount} files`)
+    : device.role === "host" ? "Host" : "Connected";
+  return (
+    <li className="row" data-active={active || undefined} data-pulse={pulse || undefined}>
+      {filter && (
+        <button
+          className="peer-filter"
+          aria-label={"Filter files from " + device.name}
+          aria-pressed={active}
+          onClick={filter}
+        />
+      )}
+      <span className="dot" aria-hidden="true" />
+      <span className="device-icon"><Icon size={18} /></span>
+      <div className="file-info">
+        <strong>{device.name}</strong>
+        <small>{sub}</small>
+      </div>
+    </li>
+  );
 }
 
 export function Guide() {
