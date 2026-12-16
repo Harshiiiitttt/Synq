@@ -1,208 +1,217 @@
 part of 'dashboard.dart';
 
-class _WelcomeActions extends StatelessWidget {
-  const _WelcomeActions({
-    required this.busy,
-    required this.start,
-    this.scan,
-    this.manual,
-  });
-  final bool busy;
-  final VoidCallback start;
-  final VoidCallback? scan, manual;
+class _Welcome extends StatefulWidget {
+  const _Welcome({required this.data});
+  final Dashboard data;
+  @override
+  State<_Welcome> createState() => _WelcomeState();
+}
+
+class _WelcomeState extends State<_Welcome>
+    with SingleTickerProviderStateMixin {
+  late final _spin = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 950),
+  );
+
+  @override
+  void dispose() {
+    _spin.dispose();
+    super.dispose();
+  }
+
+  Future<void> _refresh() async {
+    if (!MediaQuery.disableAnimationsOf(context)) _spin.repeat();
+    try {
+      await widget.data.refresh?.call();
+    } finally {
+      if (mounted) _spin.reset();
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    final compact = MediaQuery.sizeOf(context).height < 700;
-    final reduced = MediaQuery.disableAnimationsOf(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        DecoratedBox(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(26),
-            gradient: const LinearGradient(
-              begin: Alignment.topRight,
-              end: Alignment.bottomLeft,
-              colors: [Color(0xffc5e3ff), Color(0xffe7f2ff), Color(0xfff3f7ff)],
-              stops: [0, .54, 1],
-            ),
-            border: Border.all(color: const Color(0xffd4e6fc)),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              ClipRRect(
-                borderRadius: const BorderRadius.vertical(
-                  top: Radius.circular(26),
-                ),
-                child: SizedBox(
-                  height: compact ? 96 : 150,
-                  child: _FlightArt(busy: busy),
-                ),
+    final d = widget.data;
+    final peers = d.discoveredPeers;
+    return LayoutBuilder(
+      builder: (context, bounds) {
+        final large = MediaQuery.textScalerOf(context).scale(15) > 18;
+        final actions = Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _PressFeedback(
+              enabled: !d.busy,
+              child: FilledButton(
+                onPressed: d.busy ? null : d.start,
+                child: Text(d.busy ? 'Connecting…' : 'Start sharing'),
               ),
-              Padding(
-                padding: EdgeInsets.fromLTRB(20, 0, 20, compact ? 16 : 22),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      'Share files',
-                      style: title.copyWith(fontSize: 30, letterSpacing: -1.1),
-                    ),
-                    const SizedBox(height: 6),
-                    const Text(
-                      'Start a session on this phone, then invite a computer or another phone.',
-                      style: body,
-                    ),
-                    SizedBox(height: compact ? 14 : 20),
-                    _PressFeedback(
-                      enabled: !busy,
-                      child: FilledButton(
-                        style: FilledButton.styleFrom(
-                          backgroundColor: blue,
-                          foregroundColor: Colors.white,
-                          disabledBackgroundColor: const Color(0xff305ec5),
-                          disabledForegroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 15,
-                          ),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(16),
-                          ),
-                        ),
-                        onPressed: busy ? null : start,
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                busy ? 'Connecting…' : 'Start sharing',
-                                style: Theme.of(context).textTheme.titleMedium!
-                                    .copyWith(
-                                      color: Colors.white,
-                                      fontSize: 17,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                              ),
+            ),
+            if (d.scanQr != null || d.manualConnect != null) ...[
+              const SizedBox(height: 10),
+              Flex(
+                direction: large ? Axis.vertical : Axis.horizontal,
+                spacing: 10,
+                crossAxisAlignment: large
+                    ? CrossAxisAlignment.stretch
+                    : CrossAxisAlignment.center,
+                children: [
+                  for (final item in [
+                    if (d.scanQr != null)
+                      (Icons.qr_code_scanner_rounded, 'Scan QR', d.scanQr),
+                    if (d.manualConnect != null)
+                      (Icons.dialpad_rounded, 'Code or link', d.manualConnect),
+                  ])
+                    Flexible(
+                      fit: large ? FlexFit.loose : FlexFit.tight,
+                      flex: large ? 0 : 1,
+                      child: _PressFeedback(
+                        enabled: !d.busy,
+                        child: OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size(0, 50),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 10,
                             ),
-                            const SizedBox(width: 8),
-                            AnimatedSwitcher(
-                              duration: Duration(
-                                milliseconds: reduced ? 0 : 180,
-                              ),
-                              child: busy
-                                  ? const SizedBox.square(
-                                      dimension: 20,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                        color: Colors.white,
-                                      ),
-                                    )
-                                  : const Icon(
-                                      Icons.arrow_forward_rounded,
-                                      size: 23,
-                                    ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
                             ),
-                          ],
+                            side: const BorderSide(color: line),
+                            foregroundColor: ink,
+                          ),
+                          onPressed: d.busy ? null : item.$3,
+                          icon: Icon(item.$1, size: 18),
+                          label: Text(item.$2),
                         ),
                       ),
                     ),
-                  ],
-                ),
+                ],
               ),
             ],
-          ),
-        ),
-        if (scan != null || manual != null) ...[
-          SizedBox(height: compact ? 18 : 26),
-          Text(
-            'Join a session',
-            style: title.copyWith(fontSize: 19, letterSpacing: -.4),
-          ),
-          const SizedBox(height: 12),
-          LayoutBuilder(
-            builder: (context, box) {
-              final stacked =
-                  box.maxWidth < 300 ||
-                  MediaQuery.textScalerOf(context).scale(15) > 17;
-              Widget action(
-                String label,
-                IconData icon,
-                VoidCallback? callback,
-                Color color,
-              ) {
-                final caption = Text(
-                  label,
-                  style: const TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w600,
-                    color: ink,
-                  ),
-                );
-                final content = [
-                  Icon(icon, size: 27, color: color),
-                  const SizedBox(width: 10, height: 10),
-                  if (stacked) Expanded(child: caption) else caption,
-                ];
-                return _PressFeedback(
-                  enabled: !busy,
-                  child: OutlinedButton(
-                    style: OutlinedButton.styleFrom(
-                      alignment: Alignment.centerLeft,
-                      foregroundColor: blue,
-                      side: const BorderSide(color: Color(0xffd6e0ee)),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(17),
-                      ),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 16,
+          ],
+        );
+        final docked = bounds.maxHeight > (large ? 520 : 370);
+        return Column(
+          children: [
+            Expanded(
+              child: RefreshIndicator.noSpinner(
+                onRefresh: _refresh,
+                child: CustomScrollView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  slivers: [
+                    SliverPadding(
+                      padding: const EdgeInsets.fromLTRB(20, 22, 20, 0),
+                      sliver: SliverList.list(
+                        children: [
+                          const Text('Share files', style: title),
+                          const SizedBox(height: 6),
+                          const Text(
+                            'Use the same local network on both devices.',
+                            style: body,
+                          ),
+                          if (d.error != null)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 16),
+                              child: Text(
+                                d.error!,
+                                style: const TextStyle(color: Colors.red),
+                              ),
+                            ),
+                          if (!docked) ...[const SizedBox(height: 16), actions],
+                          const SizedBox(height: 30),
+                          Row(
+                            children: [
+                              const Expanded(
+                                child: Text('Nearby sessions', style: _label),
+                              ),
+                              AnimatedBuilder(
+                                animation: _spin,
+                                builder: (context, child) => _spin.isAnimating
+                                    ? RotationTransition(
+                                        turns: _spin,
+                                        child: child,
+                                      )
+                                    : const SizedBox.shrink(),
+                                child: SvgPicture.asset(
+                                  'assets/mark.svg',
+                                  width: 20,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          for (final peer in peers)
+                            _FadeSlideIn(
+                              key: ValueKey(peer.id),
+                              child: ListTile(
+                                contentPadding: EdgeInsets.zero,
+                                leading: Icon(switch (peer.platform) {
+                                  'android' ||
+                                  'ios' ||
+                                  'mobile' => Icons.smartphone_rounded,
+                                  _ => Icons.laptop_mac_rounded,
+                                }, color: ink),
+                                title: Text(peer.name, style: _label),
+                                subtitle: Text(
+                                  d.trustedHostIds.contains(peer.id)
+                                      ? 'Trusted · Tap to reconnect'
+                                      : '${peer.platform} · Tap to pair',
+                                  style: body,
+                                ),
+                                trailing: const Icon(
+                                  Icons.chevron_right,
+                                  color: muted,
+                                ),
+                                onTap: d.busy || d.onConnectPeer == null
+                                    ? null
+                                    : () => d.onConnectPeer!(peer),
+                              ),
+                            ),
+                        ],
                       ),
                     ),
-                    onPressed: busy ? null : callback,
-                    child: stacked
-                        ? Row(children: content)
-                        : Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: content,
+                    if (peers.isEmpty)
+                      SliverFillRemaining(
+                        hasScrollBody: false,
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(24, 24, 24, 48),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              SizedBox(
+                                width: 190,
+                                height: 84,
+                                child: _FlightArt(busy: d.busy),
+                              ),
+                              const SizedBox(height: 16),
+                              const Text(
+                                'No sessions nearby',
+                                style: _label,
+                                textAlign: TextAlign.center,
+                              ),
+                              const SizedBox(height: 6),
+                              const Text(
+                                'Start sharing here or open Synq on another device.',
+                                style: body,
+                                textAlign: TextAlign.center,
+                              ),
+                            ],
                           ),
-                  ),
-                );
-              }
-
-              final actions = [
-                if (scan != null)
-                  action('Scan QR', Icons.qr_code_scanner_rounded, scan, blue),
-                if (manual != null)
-                  action(
-                    'Enter code / IP',
-                    Icons.dialpad_rounded,
-                    manual,
-                    const Color(0xff5946ba),
-                  ),
-              ];
-              if (stacked) {
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  spacing: 10,
-                  children: actions,
-                );
-              }
-              return IntrinsicHeight(
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  spacing: 12,
-                  children: [
-                    for (final action in actions) Expanded(child: action),
+                        ),
+                      ),
                   ],
                 ),
-              );
-            },
-          ),
-        ],
-      ],
+              ),
+            ),
+            if (docked)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 12, 20, 18),
+                child: actions,
+              ),
+          ],
+        );
+      },
     );
   }
 }
@@ -230,7 +239,7 @@ class _PressFeedbackState extends State<_PressFeedback> {
       onPointerCancel: (_) => change(false),
       onPointerUp: (_) => change(false),
       child: AnimatedScale(
-        scale: pressed ? .955 : 1,
+        scale: pressed ? .97 : 1,
         curve: pressed ? Curves.easeOut : Curves.easeOutBack,
         duration: Duration(milliseconds: pressed ? 85 : 230),
         child: widget.child,
@@ -311,12 +320,6 @@ class _Trail extends CustomPainter {
   final double value;
   @override
   void paint(Canvas canvas, Size size) {
-    final dots = Paint()..color = const Color(0x30739cd1);
-    for (double x = 12; x < size.width; x += 16) {
-      for (double y = 12; y < size.height * .9; y += 16) {
-        canvas.drawCircle(Offset(x, y), .8, dots);
-      }
-    }
     final pen = Paint()
       ..color = const Color(0xff6094ed)
       ..strokeWidth = 1.7

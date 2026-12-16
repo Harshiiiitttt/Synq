@@ -7,6 +7,7 @@ import 'package:flutter_file_dialog/flutter_file_dialog.dart';
 import 'package:file_picker/file_picker.dart';
 
 import 'dashboard.dart';
+import 'file_preview.dart';
 import 'android_updates.dart';
 import 'lan_discovery.dart';
 import 'peer_client.dart';
@@ -35,9 +36,22 @@ class SynqApp extends StatelessWidget {
         surfaceTintColor: Colors.transparent,
       ),
       dividerColor: line,
+      dividerTheme: const DividerThemeData(color: line, thickness: 1),
+      bottomSheetTheme: const BottomSheetThemeData(
+        backgroundColor: Colors.white,
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          minimumSize: const Size(48, 52),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+          side: const BorderSide(color: line),
+        ),
+      ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          minimumSize: const Size(48, 50),
+          minimumSize: const Size(48, 52),
           textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(12),
@@ -85,11 +99,13 @@ class _PhoneSessionState extends State<PhoneSession> {
 
   PhoneHost? host;
   PeerClient? client;
+  FilePreviews previews = FilePreviews();
   Timer? timer;
   String? error;
   bool busy = false;
   bool savingAll = false;
   double progress = 0;
+  bool preparing = true;
   double sendBytesPerSec = 0;
   int? sendRemainingSeconds;
   List<String> queue = [];
@@ -125,12 +141,16 @@ class _PhoneSessionState extends State<PhoneSession> {
     }
     if (err is PlatformException) {
       final msg = '${err.code} ${err.message ?? ''}'.toLowerCase();
-      if (msg.contains('space') || msg.contains('storage') || msg.contains('enospc')) {
+      if (msg.contains('space') ||
+          msg.contains('storage') ||
+          msg.contains('enospc')) {
         return 'Phone storage is full. Free up space on this phone and try again.';
       }
     }
     final text = err.toString().trim();
-    if (text.isNotEmpty && !text.startsWith('Instance of') && text.length < 140) {
+    if (text.isNotEmpty &&
+        !text.startsWith('Instance of') &&
+        text.length < 140) {
       return text;
     }
     return 'Could not share. Check your Wi-Fi connection and file size.';
@@ -414,12 +434,17 @@ class _PhoneSessionState extends State<PhoneSession> {
 
   Future<void> scanQr() async {
     if (busy) return;
+    final reduced = MediaQuery.disableAnimationsOf(context);
     final scanned = await Navigator.of(context).push<String>(
       PageRouteBuilder<String>(
         pageBuilder: (context, animation, secondaryAnimation) =>
             const QrScannerPage(),
-        transitionDuration: const Duration(milliseconds: 260),
-        reverseTransitionDuration: const Duration(milliseconds: 220),
+        transitionDuration: reduced
+            ? Duration.zero
+            : const Duration(milliseconds: 260),
+        reverseTransitionDuration: reduced
+            ? Duration.zero
+            : const Duration(milliseconds: 220),
         transitionsBuilder: (context, animation, secondaryAnimation, child) {
           final curved = CurvedAnimation(
             parent: animation,
@@ -500,6 +525,7 @@ class _PhoneSessionState extends State<PhoneSession> {
     return showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
+        scrollable: true,
         title: Text('Pair with $peerName'),
         content: TextField(
           controller: controller,
@@ -535,7 +561,8 @@ class _PhoneSessionState extends State<PhoneSession> {
     final result = await showDialog<({String address, String code})>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Connect manually'),
+        scrollable: true,
+        title: const Text('Code or link'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -552,7 +579,9 @@ class _PhoneSessionState extends State<PhoneSession> {
               controller: codeCtrl,
               keyboardType: TextInputType.number,
               decoration: const InputDecoration(
-                labelText: '6-digit code (not needed for invite link)',
+                labelText: '6-digit code',
+                helperText: 'Skip this for an invitation link.',
+                helperMaxLines: 3,
                 hintText: '123 456',
               ),
             ),
@@ -723,6 +752,7 @@ class _PhoneSessionState extends State<PhoneSession> {
     timer?.cancel();
     setState(() {
       client = null;
+      previews = FilePreviews();
       busy = true;
     });
     try {
@@ -776,6 +806,15 @@ class _PhoneSessionState extends State<PhoneSession> {
     }
   }
 
+  Future<void> _refreshNearby() async {
+    final lan = discovery;
+    if (lan == null) return;
+    if (!lan.isRunning) await lan.start();
+    // Collect one round of announcements from active hosts.
+    await Future<void>.delayed(const Duration(seconds: 2));
+    if (mounted) setState(() => discoveredPeers = lan.peers);
+  }
+
   Future<void> send() async {
     final server = host;
     final peer = client;
@@ -805,6 +844,7 @@ class _PhoneSessionState extends State<PhoneSession> {
         if (!mounted || cancelled) break;
         setState(() {
           current = index;
+          preparing = true;
           progress = 0;
           sendBytesPerSec = 0;
           sendRemainingSeconds = null;
@@ -820,8 +860,13 @@ class _PhoneSessionState extends State<PhoneSession> {
           final size = await file.length();
           final clock = Stopwatch()..start();
           final totalClock = Stopwatch()..start();
-          void onProgress(int copied) {
-            if (!mounted || clock.elapsedMilliseconds < 120 || size == 0) return;
+          void onProgress(int copied, {bool hashing = true}) {
+            if (!mounted || size == 0) return;
+            if (preparing == hashing &&
+                clock.elapsedMilliseconds < 120 &&
+                copied < size) {
+              return;
+            }
             clock.reset();
             final elapsedSec = totalClock.elapsedMilliseconds / 1000.0;
             final speed = elapsedSec > 0.05 ? copied / elapsedSec : 0.0;
@@ -829,10 +874,12 @@ class _PhoneSessionState extends State<PhoneSession> {
                 ? ((size - copied) / speed).ceil()
                 : null;
             setState(() {
+              preparing = hashing;
               progress = (copied / size).clamp(0, 1).toDouble();
               sendBytesPerSec = speed;
               sendRemainingSeconds = eta;
             });
+            if (hashing && copied == size) totalClock.reset();
           }
 
           if (server != null) {
@@ -843,13 +890,17 @@ class _PhoneSessionState extends State<PhoneSession> {
               cancelled: () => cancelled || !mounted,
             );
           } else if (peer != null) {
-            await peer.upload(
+            final digest = await peer.upload(
               file,
               item.name,
-              onProgress,
+              (bytes) => onProgress(bytes, hashing: false),
+              onPreparing: onProgress,
               cancelled: () => cancelled || !mounted,
             );
-            await peer.refresh();
+            if (mounted && peer == client) {
+              await previews.remember(file, item.name, digest);
+              await peer.refresh();
+            }
           }
           sent++;
           if (mounted) {
@@ -904,66 +955,61 @@ class _PhoneSessionState extends State<PhoneSession> {
     }
   }
 
-  void open(Map<String, dynamic> file) {
+  Future<void> _saveFile(Map<String, dynamic> file) async {
     final server = host;
     final peer = client;
-    final id = file['id'] as String;
-    if (server != null) {
-      showSmartTransfer(
-        context,
-        file: file,
-        stats: server.stats(id),
-        updates: file.containsKey('verifiedBytes')
-            ? server.watchUpload(id)
-            : null,
-        save: file['isOwn'] == true
-            ? null
-            : () async {
-                final path = await FlutterFileDialog.saveFile(
-                  params: SaveFileDialogParams(
-                    sourceFilePath: server.fileFor(id).path,
-                    fileName: file['name'] as String,
-                    localOnly: true,
-                  ),
-                );
-                if (path != null) {
-                  unawaited(HapticFeedback.lightImpact());
-                  notify('File saved.');
-                }
-              },
-      );
-    } else if (peer != null) {
-      showSmartTransfer(
-        context,
-        file: file,
-        stats: Future.value(null),
-        save: file['isOwn'] == true
-            ? null
-            : () async {
-                final tempFile = await peer.downloadToTemp(
-                  id,
-                  file['name'] as String,
-                );
-                try {
-                  final path = await FlutterFileDialog.saveFile(
-                    params: SaveFileDialogParams(
-                      sourceFilePath: tempFile.path,
-                      fileName: file['name'] as String,
-                      localOnly: true,
-                    ),
-                  );
-                  if (path != null) {
-                  unawaited(HapticFeedback.lightImpact());
-                  notify('File saved.');
-                }
-                } finally {
-                  try {
-                    await tempFile.parent.delete(recursive: true);
-                  } catch (_) {}
-                }
-              },
-      );
+    if (savingAll ||
+        file['isOwn'] == true ||
+        (server == null && peer == null)) {
+      return;
     }
+    final id = file['id'] as String;
+    final name = file['name'] as String;
+    setState(() => savingAll = true);
+    File? temp;
+    try {
+      final source = server != null
+          ? server.fileFor(id)
+          : (temp = await peer!.downloadToTemp(id, name));
+      if (!mounted) return;
+      final path = await FlutterFileDialog.saveFile(
+        params: SaveFileDialogParams(
+          sourceFilePath: source.path,
+          fileName: name,
+          localOnly: true,
+        ),
+      );
+      if (mounted && path != null) {
+        unawaited(HapticFeedback.lightImpact());
+        notify('File saved.');
+      }
+    } finally {
+      if (temp != null) {
+        try {
+          await temp.parent.delete(recursive: true);
+        } catch (_) {}
+      }
+      if (mounted) setState(() => savingAll = false);
+    }
+  }
+
+  void open(Map<String, dynamic> file) {
+    final server = host;
+    if (server == null && client == null) return;
+    final id = file['id'] as String;
+    showSmartTransfer(
+      context,
+      file: file,
+      stats: server?.stats(id) ?? Future.value(null),
+      preview: previews.build(file, server?.fileFor, client),
+      isClient: client != null,
+      updates: file.containsKey('verifiedBytes')
+          ? server?.watchUpload(id)
+          : null,
+      save: file['isOwn'] == true || file['failed'] == true
+          ? null
+          : () => _saveFile(file),
+    );
   }
 
   Future<void> saveAll() async {
@@ -1102,10 +1148,23 @@ class _PhoneSessionState extends State<PhoneSession> {
                 names: queue,
                 index: current,
                 fraction: progress,
+                preparing: preparing,
                 bytesPerSec: sendBytesPerSec,
                 remainingSeconds: sendRemainingSeconds,
                 cancel: () => cancelled = true,
               ),
+        refresh: _refreshNearby,
+        saveFile: (file) async {
+          try {
+            await _saveFile(file);
+          } catch (_) {
+            if (mounted) {
+              notify(
+                'Could not save the file. Check the connection and free space.',
+              );
+            }
+          }
+        },
         savingAll: savingAll,
         saveAll: saveAll,
         error: error,

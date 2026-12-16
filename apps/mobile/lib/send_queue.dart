@@ -204,6 +204,7 @@ class SendProgress extends StatelessWidget {
     required this.names,
     required this.index,
     required this.fraction,
+    this.preparing = false,
     required this.cancel,
     this.bytesPerSec = 0,
     this.remainingSeconds,
@@ -211,6 +212,7 @@ class SendProgress extends StatelessWidget {
   final List<String> names;
   final int index;
   final double fraction;
+  final bool preparing;
   final VoidCallback cancel;
   final double bytesPerSec;
   final int? remainingSeconds;
@@ -219,67 +221,35 @@ class SendProgress extends StatelessWidget {
   Widget build(BuildContext context) {
     final reduced = MediaQuery.disableAnimationsOf(context);
     final remaining = names.length - index - 1;
-    final overall = ((index + fraction) / names.length).clamp(0.0, 1.0);
-    final pct = (overall * 100).round();
-    return Container(
-      margin: const EdgeInsets.only(bottom: 18),
-      padding: const EdgeInsets.fromLTRB(16, 12, 12, 16),
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [Color(0xfff1f6ff), Color(0xffe2edff)],
-        ),
-        border: Border.all(color: const Color(0xffc9ddff)),
-        borderRadius: BorderRadius.circular(20),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x121d56d8),
-            blurRadius: 16,
-            offset: Offset(0, 6),
-          ),
-        ],
-      ),
+    final progress = fraction.clamp(0.0, 1.0);
+    return Padding(
+      padding: const EdgeInsets.only(top: 10, bottom: 16),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
             children: [
-              Container(
-                padding: const EdgeInsets.all(6),
-                decoration: BoxDecoration(
-                  color: blue.withValues(alpha: .12),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: const Icon(
-                  Icons.north_east_rounded,
-                  size: 16,
-                  color: blue,
+              TweenAnimationBuilder<double>(
+                key: ValueKey(index),
+                tween: Tween(begin: 0, end: 1),
+                duration: Duration(milliseconds: reduced ? 0 : 480),
+                curve: Curves.easeOutCubic,
+                child: SvgPicture.asset('web_client/plane.svg', width: 28),
+                builder: (_, t, plane) => Transform.translate(
+                  offset: Offset(-16 * (1 - t), 14 * (1 - t)),
+                  child: Opacity(opacity: t, child: plane),
                 ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 12),
               Expanded(
                 child: Text(
-                  'Sharing ${index + 1} of ${names.length}',
+                  names[index],
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
-                    color: blue,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: .85),
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Text(
-                  '$pct%',
-                  style: const TextStyle(
-                    color: blue,
-                    fontWeight: FontWeight.w700,
-                    fontSize: 13,
-                    fontFeatures: [FontFeature.tabularFigures()],
+                    color: ink,
+                    fontWeight: FontWeight.w600,
+                    fontSize: 15,
                   ),
                 ),
               ),
@@ -290,107 +260,47 @@ class SendProgress extends StatelessWidget {
               ),
             ],
           ),
-          AnimatedSwitcher(
-            duration: Duration(milliseconds: reduced ? 0 : 220),
-            transitionBuilder: (child, anim) => FadeTransition(
-              opacity: anim,
-              child: SlideTransition(
-                position: Tween<Offset>(
-                  begin: const Offset(0, 0.15),
-                  end: Offset.zero,
-                ).animate(anim),
-                child: child,
-              ),
-            ),
-            child: Align(
-              key: ValueKey(index),
-              alignment: Alignment.centerLeft,
-              child: Text(
-                names[index],
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  color: ink,
-                  fontWeight: FontWeight.w600,
-                  fontSize: 16,
-                ),
-              ),
+          const SizedBox(height: 6),
+          TweenAnimationBuilder<double>(
+            key: ValueKey(('progress', index, preparing)),
+            tween: Tween(begin: 0, end: progress),
+            duration: Duration(milliseconds: reduced ? 0 : 200),
+            curve: Curves.easeOutCubic,
+            builder: (context, value, _) => LinearProgressIndicator(
+              value: value,
+              semanticsLabel: 'File progress',
+              minHeight: 4,
+              borderRadius: BorderRadius.circular(4),
+              backgroundColor: const Color(0xffe7ebf1),
+              color: blue,
             ),
           ),
-          const SizedBox(height: 6),
-          if (bytesPerSec > 0)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 4),
-              child: Text(
-                remainingSeconds != null && remainingSeconds! > 0
-                    ? '${formatSpeed(bytesPerSec)} · ${formatEta(remainingSeconds!)}'
-                    : formatSpeed(bytesPerSec),
-                style: const TextStyle(
-                  color: blue,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  fontFeatures: [FontFeature.tabularFigures()],
-                ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 10,
+            alignment: WrapAlignment.spaceBetween,
+            children: [
+              Text(
+                '${preparing ? 'Preparing' : 'Sending'} ${index + 1} of ${names.length} · ${(progress * 100).floor()}%',
+                style: body.copyWith(color: blue, fontSize: 13),
               ),
-            ),
-          TweenAnimationBuilder<double>(
-            tween: Tween(begin: 0, end: overall),
-            duration: Duration(milliseconds: reduced ? 0 : 280),
-            curve: Curves.easeOutCubic,
-            child: SvgPicture.asset('web_client/plane.svg', width: 38),
-            builder: (context, value, plane) => Column(
-              children: [
-                SizedBox(
-                  height: 44,
-                  child: Stack(
-                    alignment: Alignment.center,
-                    children: [
-                      Container(
-                        height: 2,
-                        margin: const EdgeInsets.symmetric(horizontal: 6),
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            colors: [
-                              blue.withValues(alpha: .15),
-                              blue.withValues(alpha: .55),
-                              Colors.transparent,
-                            ],
-                            stops: [0, value.clamp(0.05, 1.0), 1],
-                          ),
-                        ),
-                      ),
-                      Align(
-                        alignment: Alignment(value * 2 - 1, -0.15),
-                        child: Transform.rotate(
-                          angle: (1 - value) * -0.08,
-                          child: plane,
-                        ),
-                      ),
-                    ],
-                  ),
+              if (bytesPerSec > 0)
+                Text(
+                  [
+                    formatSpeed(bytesPerSec),
+                    if ((remainingSeconds ?? 0) > 0)
+                      formatEta(remainingSeconds!),
+                  ].join(' · '),
+                  style: body.copyWith(fontSize: 13),
                 ),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(999),
-                  child: LinearProgressIndicator(
-                    value: value,
-                    semanticsLabel: 'Batch progress',
-                    minHeight: 7,
-                    backgroundColor: const Color(0xffd2e2ff),
-                    color: blue,
-                  ),
-                ),
-              ],
-            ),
+            ],
           ),
           if (remaining > 0)
-            Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: Text(
-                'Next · ${names[index + 1]}',
-                style: body,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
+            Text(
+              'Next · ${names[index + 1]}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: body.copyWith(fontSize: 13),
             ),
         ],
       ),

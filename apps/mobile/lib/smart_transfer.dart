@@ -12,6 +12,8 @@ Future<void> showSmartTransfer(
   required Map<String, dynamic> file,
   required Future<Map<String, dynamic>?> stats,
   required Future<void> Function()? save,
+  Widget? preview,
+  bool isClient = false,
   Stream<Map<String, dynamic>>? updates,
 }) {
   final readings = updates ?? stats.asStream();
@@ -58,6 +60,7 @@ Future<void> showSmartTransfer(
                   ],
                 ),
                 const SizedBox(height: 14),
+                ?preview,
                 Text(
                   file['name'] as String,
                   style: const TextStyle(fontWeight: FontWeight.w600),
@@ -125,12 +128,12 @@ Future<void> showSmartTransfer(
                           _Measurements(data, verified ?? size)
                         else
                           Text(
-                            own
+                            own && !isClient
                                 ? 'Shared directly from this phone. There was no upload to measure.'
                                 : 'No upload measurements are available for this file.',
                             style: const TextStyle(color: _muted),
                           ),
-                        if (verified == null) ...[
+                        if (verified == null && file['sha256'] is String) ...[
                           const SizedBox(height: 8),
                           ExpansionTile(
                             tilePadding: EdgeInsets.zero,

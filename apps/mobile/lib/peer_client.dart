@@ -307,15 +307,26 @@ class PeerClient {
     }
   }
 
-  Future<void> upload(
+  Future<String> upload(
     File file,
     String name,
     void Function(int sentBytes) onProgress, {
     bool Function()? cancelled,
+    void Function(int bytes)? onPreparing,
   }) async {
     if (_closed) throw PeerClientException('Disconnected.');
     final size = await file.length();
-    final digest = (await sha256.bind(file.openRead()).single).toString();
+    var prepared = 0;
+    final source = file.openRead().map((bytes) {
+      if (_closed || cancelled?.call() == true) {
+        throw PeerClientException('Cancelled.');
+      }
+      prepared += bytes.length;
+      onPreparing?.call(prepared);
+      return bytes;
+    });
+    final digest = (await sha256.bind(source).single).toString();
+    if (prepared != size) throw PeerClientException('The source file changed.');
     final transferId = _hexId();
     final manifestResp = await _sendJson(
       _http,
@@ -384,6 +395,7 @@ class PeerClient {
       '/api/transfers/$transferId/complete',
       cookie: _cookie,
     );
+    return digest;
   }
 
   Future<void> _cancelTransfer(String transferId) async {
@@ -398,13 +410,25 @@ class PeerClient {
     } catch (_) {}
   }
 
-  Future<File> downloadToTemp(String fileId, String fileName) async {
+  Future<File> downloadToTemp(
+    String fileId,
+    String fileName, {
+    int? maxBytes,
+  }) async {
     final req = await _http.openUrl(
       'GET',
       Uri.parse('$origin/api/files/$fileId'),
     );
     req.headers.set('Cookie', _cookie);
     final resp = await req.close().timeout(const Duration(seconds: 60));
+    if (maxBytes != null &&
+        (resp.statusCode != 200 ||
+            resp.contentLength < 0 ||
+            resp.contentLength > maxBytes)) {
+      final subscription = resp.listen(null);
+      await subscription.cancel();
+      throw PeerClientException('Preview unavailable.');
+    }
     if (resp.statusCode != 200) {
       final raw = await resp.fold<List<int>>([], (a, b) => a..addAll(b));
       throw PeerClientException(
@@ -416,23 +440,22 @@ class PeerClient {
     final dir = await Directory.systemTemp.createTemp('synq-dl-');
     final safeName = fileName.replaceAll(RegExp(r'[/\\]'), '_');
     final outFile = File('${dir.path}${Platform.pathSeparator}$safeName');
-    final sink = outFile.openWrite();
     try {
-      await resp.pipe(sink);
+      await resp.pipe(outFile.openWrite());
+      if (expectedHash != null && expectedHash.length == 64) {
+        final actual = (await sha256.bind(outFile.openRead()).single)
+            .toString();
+        if (actual != expectedHash) {
+          throw PeerClientException(
+            'Downloaded file failed SHA-256 verification.',
+          );
+        }
+      }
+      return outFile;
     } catch (_) {
-      await sink.close();
+      await dir.delete(recursive: true);
       rethrow;
     }
-    if (expectedHash != null && expectedHash.length == 64) {
-      final actual = (await sha256.bind(outFile.openRead()).single).toString();
-      if (actual != expectedHash) {
-        await outFile.delete();
-        throw PeerClientException(
-          'Downloaded file failed SHA-256 verification.',
-        );
-      }
-    }
-    return outFile;
   }
 
   Future<void> close() async {

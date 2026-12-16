@@ -76,6 +76,30 @@ class MainActivity : FlutterActivity() {
                         stopService(intent)
                         result.success(null)
                     }
+                    "fileThumbnail" -> {
+                        val path = call.argument<String>("path")!!
+                        val type = call.argument<String>("type")!!
+                        kotlin.concurrent.thread {
+                            val preview = try {
+                                fileThumbnail(path, type)
+                            } catch (_: Exception) {
+                                null
+                            }
+                            runOnUiThread { result.success(preview) }
+                        }
+                    }
+                    "shareLink" -> {
+                        val send = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, call.arguments as String)
+                        }
+                        try {
+                            startActivity(Intent.createChooser(send, "Share invitation"))
+                            result.success(null)
+                        } catch (error: android.content.ActivityNotFoundException) {
+                            result.error("share_link", error.message, null)
+                        }
+                    }
                     "storageDir" -> {
                         result.success(filesDir.absolutePath)
                     }

@@ -36,8 +36,15 @@ void main() {
     final bytes = Uint8List(mib + 23)..last = 42;
     await source.writeAsBytes(bytes);
     final progress = <int>[];
-    await peer.upload(source, 'sample.bin', progress.add);
+    final preparing = <int>[];
+    await peer.upload(
+      source,
+      'sample.bin',
+      progress.add,
+      onPreparing: preparing.add,
+    );
 
+    expect(preparing.last, bytes.length);
     expect(progress, [mib, bytes.length]);
     final file = host.files.single;
     expect(file['sha256'], sha256.convert(bytes).toString());

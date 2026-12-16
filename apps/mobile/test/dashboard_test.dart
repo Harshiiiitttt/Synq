@@ -16,6 +16,80 @@ final class _Picked extends PlatformFile {
 }
 
 void main() {
+  testWidgets(
+    'invite sheet keeps the countdown live and closes when another peer arrives',
+    (tester) async {
+      Future<void> render(int seconds, {bool joined = false}) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Dashboard(
+              address: 'https://192.168.1.3:5678',
+              qrUrl: 'https://192.168.1.3:5678/?pair=abc',
+              pin: '012345',
+              pinRemainingSeconds: seconds,
+              devices: ['Fuzzy Owl', if (joined) 'Sleepy Fox'],
+              files: const [],
+              busy: false,
+              start: () {},
+              stop: () {},
+              send: () {},
+              renew: () {},
+              open: (_) {},
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await render(130);
+      await tester.tap(find.byTooltip('Pair another device'));
+      await tester.pumpAndSettle();
+      expect(find.text('2:10'), findsOneWidget);
+      await render(129);
+      expect(find.text('2:09'), findsOneWidget);
+      await render(128, joined: true);
+      expect(find.text('Copy link'), findsNothing);
+      expect(find.text('2 devices'), findsOneWidget);
+    },
+  );
+
+  testWidgets('pull to refresh and QR remain usable without any nearby hosts', (
+    tester,
+  ) async {
+    var refreshed = false;
+    var scanned = false;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Dashboard(
+          address: null,
+          pin: '',
+          devices: const [],
+          files: const [],
+          busy: false,
+          start: () {},
+          stop: () {},
+          send: () {},
+          renew: () {},
+          open: (_) {},
+          refresh: () async {
+            refreshed = true;
+            await Future<void>.delayed(const Duration(milliseconds: 300));
+          },
+          scanQr: () {
+            scanned = true;
+          },
+          manualConnect: () {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, 350));
+    await tester.pumpAndSettle();
+    expect(refreshed, isTrue);
+    await tester.tap(find.text('Scan QR'));
+    expect(scanned, isTrue);
+  });
+
   testWidgets('selection keeps native order, supports reordering and removal', (
     tester,
   ) async {
@@ -99,6 +173,8 @@ void main() {
                     : [],
                 busy: false,
                 start: () {},
+                scanQr: () {},
+                manualConnect: () {},
                 send: () {},
                 stop: () {},
                 renew: () {},
@@ -112,6 +188,9 @@ void main() {
 
         await render(null, false);
         expect(find.text('Start sharing'), findsOneWidget);
+        await tester.ensureVisible(find.text('Code or link'));
+        await tester.pumpAndSettle();
+        expect(find.text('Code or link').hitTestable(), findsOneWidget);
         await render(address, false);
         expect(find.text('048 239'), findsOneWidget);
         await render(address, true);
@@ -124,6 +203,89 @@ void main() {
       });
     }
   }
+
+  testWidgets(
+    'swipe, sender filter, direct saves and sending stay independent',
+    (tester) async {
+      var saves = 0;
+      var sends = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Dashboard(
+            address: 'https://192.168.1.2:5555',
+            pin: '',
+            devices: const ['Happy Fox', 'Tiny Duck'],
+            connectedDevices: const {'a': 'Happy Fox', 'b': 'Tiny Duck'},
+            files: const [
+              {'name': 'mine.jpg', 'isOwn': true, 'id': '1'},
+              {'name': 'fox.pdf', 'senderId': 'a', 'id': '2'},
+              {'name': 'duck.jpg', 'senderId': 'b', 'id': '3'},
+            ],
+            busy: false,
+            start: () {},
+            stop: () {},
+            send: () {
+              sends++;
+            },
+            renew: () {},
+            open: (_) {},
+            saveFile: (_) {
+              saves++;
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Save mine.jpg'), findsNothing);
+      await tester.fling(find.text('Transfers'), const Offset(-200, 0), 650);
+      await tester.pumpAndSettle();
+      expect(find.text('mine.jpg'), findsOneWidget);
+      expect(find.text('fox.pdf'), findsNothing);
+      await tester.tap(find.text('2 devices'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Happy Fox'));
+      await tester.pumpAndSettle();
+      expect(find.text('duck.jpg'), findsNothing);
+      expect(find.text('mine.jpg'), findsNothing);
+      await tester.tap(find.byTooltip('Save fox.pdf'));
+      await tester.tap(find.text('Send files'));
+      expect((saves, sends), (1, 1));
+    },
+  );
+
+  testWidgets('progress resets per file with reduced motion and can cancel', (
+    tester,
+  ) async {
+    var cancelled = false;
+    for (final index in [0, 1]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: MediaQuery(
+              data: const MediaQueryData(disableAnimations: true),
+              child: SendProgress(
+                names: const ['a.jpg', 'b.zip'],
+                index: index,
+                fraction: index == 0 ? 1 : .25,
+                cancel: () => cancelled = true,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<LinearProgressIndicator>(
+              find.byType(LinearProgressIndicator),
+            )
+            .value,
+        index == 0 ? 1 : .25,
+      );
+    }
+    await tester.tap(find.byTooltip('Cancel remaining files'));
+    expect(cancelled, isTrue);
+  });
 
   testWidgets(
     'Dashboard renders QR code, 5-minute countdown next to PIN, and nearby Wi-Fi peers',
@@ -158,7 +320,7 @@ void main() {
         ),
       );
       expect(find.text('Scan QR'), findsOneWidget);
-      expect(find.text('Nearby on Wi-Fi'), findsOneWidget);
+      expect(find.text('Nearby sessions'), findsOneWidget);
       expect(find.text('Office Laptop'), findsOneWidget);
       expect(find.text('Trusted · Tap to reconnect'), findsOneWidget);
 
@@ -207,11 +369,11 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Pair another device'), findsOneWidget);
-      expect(find.text('Hide QR & code'), findsNothing);
-      await tester.tap(find.text('Pair another device'));
+      expect(find.byTooltip('Pair another device'), findsOneWidget);
+      expect(find.text('Before you open the link'), findsNothing);
+      await tester.tap(find.byTooltip('Pair another device'));
       await tester.pumpAndSettle();
-      expect(find.text('Hide QR & code'), findsOneWidget);
+      expect(find.text('Before you open the link'), findsOneWidget);
       expect(find.text('Verify fingerprint'), findsOneWidget);
       expect(
         tester.getTopLeft(find.text('Before you open the link')).dy,
@@ -221,7 +383,7 @@ void main() {
   );
 
   testWidgets(
-    'Dashboard shows waiting radar, connected pill, speed/ETA, and Save all',
+    'Dashboard shows waiting status, connected device, speed/ETA, and Save all',
     (tester) async {
       var savedAll = false;
       await tester.pumpWidget(
@@ -285,7 +447,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Connected to Harsh MacBook · Local Wi-Fi'), findsOneWidget);
+      expect(find.text('Harsh MacBook'), findsOneWidget);
       expect(find.text('1.0 MiB/s · 3s left'), findsOneWidget);
       expect(find.text('Save all'), findsOneWidget);
       await tester.tap(find.text('Save all'));

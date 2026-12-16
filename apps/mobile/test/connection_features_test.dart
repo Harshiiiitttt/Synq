@@ -26,11 +26,20 @@ void main() {
       final temp = await Directory.systemTemp.createTemp('synq-room-');
       addTearDown(() => temp.delete(recursive: true));
       final source = await File('${temp.path}/test.txt').writeAsString('hello');
-      await one.upload(source, 'test.txt', (_) {});
+      final digest = await one.upload(source, 'test.txt', (_) {});
       await two.refresh();
       expect(two.files.single['sender'], one.localName);
       expect(two.connectedDevices[two.files.single['senderId']], one.localName);
       expect(two.files.single['senderId'], host.files.single['senderId']);
+      expect(two.files.single['sha256'], digest);
+      final fileId = two.files.single['id'] as String;
+      await expectLater(
+        two.downloadToTemp(fileId, 'test.txt', maxBytes: 4),
+        throwsA(isA<PeerClientException>()),
+      );
+      final fetched = await two.downloadToTemp(fileId, 'test.txt', maxBytes: 5);
+      addTearDown(() => fetched.parent.delete(recursive: true));
+      expect(await fetched.readAsString(), 'hello');
     },
   );
 
