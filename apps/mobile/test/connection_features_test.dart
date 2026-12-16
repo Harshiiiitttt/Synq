@@ -16,11 +16,13 @@ void main() {
         loadAsset: (_) async => [],
       );
       addTearDown(host.close);
-      final one = await PeerClient.pairWithQr(host.qrUrl);
+      final one = await PeerClient.pairWithQr(host.qrUrl, deviceName: 'iPad');
       addTearDown(one.close);
       host.renewQr();
-      final two = await PeerClient.pairWithQr(host.qrUrl);
+      final two = await PeerClient.pairWithQr(host.qrUrl, deviceName: 'iPad');
       addTearDown(two.close);
+      expect(one.localName, 'iPad');
+      expect(two.localName, 'iPad 2');
       expect({host.hostName, one.localName, two.localName}, hasLength(3));
       expect(two.devices, containsAll([host.hostName, one.localName]));
       final temp = await Directory.systemTemp.createTemp('synq-room-');
@@ -112,14 +114,16 @@ void main() {
       final savedHost = clientTrust.trustedHostFor(host.hostId);
       expect(savedHost, isNotNull);
 
+      hostTrust.labelClient(savedHost!.deviceId, 'My tablet');
       final reconnected = await PeerClient.pairTrusted(
-        savedHost!,
+        savedHost,
         trustStore: clientTrust,
         deviceName: 'Second Phone',
       );
       addTearDown(reconnected.close);
       expect(host.devices, ['Second Phone']);
 
+      expect(hostTrust.listClients().single['label'], 'My tablet');
       // Revoking trust on host blocks future trusted reconnections.
       expect(hostTrust.revokeClient(savedHost.deviceId), isTrue);
       await expectLater(

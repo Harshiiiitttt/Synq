@@ -31,6 +31,7 @@ class TrustedClient {
     required this.id,
     required this.name,
     required this.tokenHash,
+    this.label,
     required this.addedAt,
     required this.lastSeen,
   });
@@ -38,12 +39,14 @@ class TrustedClient {
   final String id;
   String name;
   String tokenHash;
+  String? label;
   final double addedAt;
   double lastSeen;
 
   Map<String, dynamic> toPublicJson() => {
     'id': id,
     'name': name,
+    if (label != null) 'label': label,
     'addedAt': addedAt,
     'lastSeen': lastSeen,
   };
@@ -61,6 +64,7 @@ class TrustedClient {
       id: id,
       name: (raw['name'] as String?) ?? 'Trusted device',
       tokenHash: tokenHash,
+      label: raw['label'] as String?,
       addedAt: (raw['addedAt'] as num?)?.toDouble() ?? 0,
       lastSeen: (raw['lastSeen'] as num?)?.toDouble() ?? 0,
     );
@@ -141,7 +145,8 @@ class TrustStore {
         final raw = jsonDecode(await file.readAsString());
         if (raw is Map<String, dynamic>) {
           parsed = raw;
-          if (raw['hostId'] is String && (raw['hostId'] as String).length >= 16) {
+          if (raw['hostId'] is String &&
+              (raw['hostId'] as String).length >= 16) {
             hostId = raw['hostId'] as String;
           }
           if (raw['deviceId'] is String &&
@@ -209,6 +214,7 @@ class TrustStore {
       name: name,
       tokenHash: _hashToken(rawToken),
       addedAt: existing?.addedAt ?? now,
+      label: existing?.label,
       lastSeen: now,
     );
     _save();
@@ -241,6 +247,13 @@ class TrustStore {
       entry.lastSeen = _nowSec;
       _save();
     }
+  }
+
+  void labelClient(String id, String value) {
+    final client = _clients[id];
+    if (client == null) return;
+    client.label = value.trim().isEmpty ? null : value.trim();
+    _save();
   }
 
   List<Map<String, dynamic>> listClients() {

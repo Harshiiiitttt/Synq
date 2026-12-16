@@ -210,3 +210,80 @@ test("pairing, verified checkpoints and completion follow host responses", async
   await expect(status).toHaveText("File shared");
   expect(writes).toEqual([0, bytes.length / 2, bytes.length / 2]);
 });
+
+test("device filters, selection, keyboard actions and mobile navigation", async ({ page }) => {
+  const devices = [{ id: "a", name: "iPad", role: "host" }, { id: "b", name: "Android phone", role: "guest" }];
+  const files = devices.map(d => ({ id: d.id, name: d.id + ".txt", size: 12, senderId: d.id, sender: d.name }));
+  await page.route("**/api/**", route => {
+    const path = new URL(route.request().url()).pathname;
+    const session = { role: "guest", name: "Windows PC", connectedDevices: 2, devices };
+    return route.fulfill({ json: path === "/api/session" ? session : path === "/api/files" ? files : [] });
+  });
+  await page.goto("http://127.0.0.1:4173");
+  await page.getByRole("button", { name: "Filter files from iPad" }).click();
+  await expect(page.locator(".files .row")).toHaveCount(1);
+  await page.getByRole("button", { name: "All files" }).click();
+  await page.getByLabel("Select a.txt").check();
+  await page.getByText("b.txt", { exact: true }).click({ modifiers: ["Shift"] });
+  await expect(page.getByText("Save selected (2)")).toBeVisible();
+  await page.keyboard.press("Control+k");
+  await page.getByLabel("Find an action").fill("dark");
+  await page.keyboard.press("Enter");
+  await expect(page.locator("html")).toHaveClass(/dark/);
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.locator(".nav-devices").click();
+  await page.getByRole("button", {name: "Filter files from Android phone"}).click();
+  await expect(page.getByText("b.txt", {exact:true})).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+});
+
+test("iPad in desktop mode reports a device type during pairing", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "userAgent", { value: "Mozilla/5.0 (Macintosh; Intel Mac OS X)" });
+    Object.defineProperty(navigator, "maxTouchPoints", { value: 5 });
+  });
+  let paired;
+  await page.route("**/api/**", route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/pair") paired = route.request().postDataJSON();
+    return route.fulfill({ json: path === "/api/session" || path === "/api/pair" ?
+      { role: "guest", name: "iPad", connectedDevices: 1, devices: [{name: "Windows PC", id:"w", role:"host"}] } : [] });
+  });
+  await page.goto("http://127.0.0.1:4173/?pair=test");
+  await expect(page.locator(".connections")).toBeVisible();
+  expect(paired).toEqual({ name: "iPad", code: "test", trust: true });
+});
+
+test("manual pause resumes from the host checkpoint", async ({ page }) => {
+  const mib = 1024 ** 2;
+  const offsets = [];
+  let offset = 0;
+  const pending = Promise.withResolvers();
+  await page.route("**/api/**", async route => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/api/session") return route.fulfill({json: {
+      role:"host", resumableUploads:true, connectedDevices:1, devices:[{name:"iPhone", id:"1", role:"guest"}],
+    }});
+    if (!url.pathname.startsWith("/api/transfers/")) return route.fulfill({json: []});
+    if (url.pathname.endsWith("/chunk")) {
+      offsets.push(+url.searchParams.get("offset"));
+      if (offsets.length === 2) {
+        await pending.promise;
+        return route.abort();
+      }
+      offset += route.request().postDataBuffer().length;
+    }
+    return route.fulfill({json:{offset,complete:false}});
+  });
+  await page.goto("http://127.0.0.1:4173/");
+  await page.locator("input[type=file]").setInputFiles({
+    name:"pause.bin", mimeType:"application/octet-stream", buffer:Buffer.alloc(2*mib),
+  });
+  await expect.poll(() => offsets.length).toBe(2);
+  await page.getByRole("button", { name: "Pause pause.bin" }).click();
+  pending.resolve();
+  await expect(page.locator(".handoff h1")).toHaveText("Transfer paused");
+  await page.getByRole("button", { name:"Resume" }).click();
+  await expect(page.locator(".sent")).toHaveCount(1);
+  expect(offsets).toEqual([0,mib,mib]);
+});

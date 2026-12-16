@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Check, ExternalLink, Gauge, Laptop, Layers, ShieldCheck, Smartphone, Trash2, Wifi, X } from "lucide-react";
+import { Check, ExternalLink, Gauge, Laptop, Layers, ShieldCheck, Smartphone, Tablet, Trash2, Wifi, X } from "lucide-react";
 import type { ConnectedDevice, DiscoveredDevice, TrustedDevice } from "../api";
 import { Button } from "./ui/button";
 
@@ -7,15 +7,32 @@ export function Modal({ title, children, close }: { title: string; children: Rea
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = ref.current!;
+    const source = document.querySelector(".file-trigger:focus .file-icon");
     dialog.showModal();
+    if (dialog.getAttribute("aria-label") === "Smart Transfer" && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      const preview = dialog.querySelector(".file-preview");
+      if (source && preview) {
+        const a = source.getBoundingClientRect(), b = preview.getBoundingClientRect();
+        preview.animate([{ translate: `${a.x-b.x}px ${a.y-b.y}px`, scale: ".2", opacity: 0 }, { translate: "0 0", scale: "1", opacity: 1 }], { duration: 340, easing: "cubic-bezier(.2,.75,.2,1)" });
+      }
+    }
     return () => dialog.close();
   }, []);
+  function dismiss() {
+    const dialog = ref.current;
+    if (!dialog || title !== "Smart Transfer" || matchMedia("(prefers-reduced-motion: reduce)").matches) return close();
+    if (dialog.dataset.closing) return;
+    dialog.dataset.closing = "true";
+    const end = matchMedia("(max-width: 640px)").matches ? "0 36px" : "42px 0";
+    dialog.animate([{ opacity: 1 }, { translate: end, opacity: 0 }], { duration: 150, fill: "forwards" })
+      .finished.then(close, () => {});
+  }
   return (
-    <dialog ref={ref} aria-label={title} onCancel={close} onClick={e => {
-      if (e.target === e.currentTarget) close();
+    <dialog ref={ref} aria-label={title} onCancel={e => { e.preventDefault(); dismiss(); }} onClick={e => {
+      if (e.target === e.currentTarget) dismiss();
     }}>
       <div className="modal-content">
-        <Button size="icon" className="close" variant="ghost" aria-label="Close" onClick={close}><X /></Button>
+        <Button size="icon" className="close" variant="ghost" aria-label="Close" onClick={dismiss}><X /></Button>
         {children}
       </div>
     </dialog>
@@ -76,7 +93,7 @@ export function Settings({ name, adaptive, save, trustedDevices, onRevokeTrusted
                 <span className="device-icon"><ShieldCheck size={20} /></span>
                 <div className="file-info">
                   <strong>{item.name}</strong>
-                  <small>Auto-reconnect enabled</small>
+                  <small>{item.lastSeen ? "Last seen " + new Date(item.lastSeen * 1000).toLocaleString() : "Trusted device"}</small>
                 </div>
                 <Button
                   type="button"
@@ -136,9 +153,10 @@ export function DiscoveredList({ devices }: { devices: DiscoveredDevice[] }) {
   );
 }
 
-export function DeviceRow({ device }: { device: Pick<ConnectedDevice, "name" | "role"> }) {
-  const Icon = /android|phone|ipad|ios/i.test(device.name) ? Smartphone : Laptop;
+export function DeviceRow({ device, active, filter }: { device: Pick<ConnectedDevice, "name" | "role">; active?: boolean; filter?: () => void }) {
+  const Icon = /ipad|tablet/i.test(device.name) ? Tablet : /android|phone|ios|nothing|pixel|galaxy|^sm-/i.test(device.name) ? Smartphone : Laptop;
   return <li className="row">
+    {filter && <button className="peer-filter" aria-label={"Filter files from " + device.name} aria-pressed={active} onClick={filter} />}
     <span className="device-icon"><Icon size={22} /></span>
     <div className="file-info"><strong>{device.name}</strong><small>{device.role === "host" ? "Host" : "Connected"}</small></div>
     <span className="dot" />

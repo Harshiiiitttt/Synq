@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { ArrowDown, ArrowUp, CheckCircle2, ChevronDown, ChevronRight, CircleHelp, Gauge, Laptop, Layers, LockKeyhole, Plus, QrCode, Settings, Smartphone, Wifi, X } from "lucide-react";
+import { ArrowDown, ArrowUp, CheckCircle2, Keyboard, Moon, Sun, Files, PanelsTopLeft, ChevronRight, CircleHelp, Gauge, Laptop, Layers, LockKeyhole, Plus, QrCode, Settings, Smartphone, Wifi, X } from "lucide-react";
 import { JoinSession } from "./components/join-session";
 import { Button } from "./components/ui/button";
 import { DeviceRow, DiscoveredList, Guide, Modal, Settings as SessionSettings } from "./components/session-tools";
@@ -9,31 +9,25 @@ import { ConnectionPanel } from "./components/connection-panel";
 import { Handoff, useHandoff } from "./components/handoff";
 import { Transfers } from "./components/transfers";
 import { useTransferQueue } from "./use-transfer-queue";
-import { useSession } from "./use-session";
+import { useSession, isMobileBrowser } from "./use-session";
+import { ActivityMeter, Commands, launchPlane, useAppearance } from "./components/workspace-tools";
 import "./styles.css";
+import "./workspace.css";
 
-const panels = { settings: "Settings", help: "How to share", devices: "Connected devices", pair: "Pair a device", prompt: "Connect a device first", confirm: "Confirm sharing" };
+const panels = { commands: "Quick actions", settings: "Settings", help: "How to share", devices: "Connected devices", pair: "Pair a device", prompt: "Connect a device first", confirm: "Confirm sharing" };
 type Panel = keyof typeof panels;
 const pasteModifier = /Macintosh/.test(navigator.userAgent) ? "⌘" : "Ctrl";
-const CurrentDevice = /Android|iPhone|iPad/.test(navigator.userAgent) ? Smartphone : Laptop;
-
-function Flight() {
-  return <div className="flight" aria-hidden="true">
-    <svg viewBox="0 0 480 240" preserveAspectRatio="none">
-      <path className="wide-trail" d="M6 256C61 80 236 200 249 83C259 -9 127 41 181 109C223 162 338 148 474 8"
-        fill="none" stroke="currentColor" strokeWidth="2" strokeDasharray="6 9" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
-      <path className="short-trail" d="M18 258C57 151 306 234 334 135C351 67 138 82 207 143C244 175 411 157 468 6"
-        fill="none" stroke="currentColor" strokeWidth="2" strokeDasharray="6 9" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
-    </svg>
-    <img src="/plane.svg" width="166" height="130" alt="" draggable={false} />
-  </div>;
-}
+const CurrentDevice = isMobileBrowser ? Smartphone : Laptop;
 
 function App() {
   const { session, name, rename, connecting, join, pairing, notice, setNotice, files, error, discovered, trustedDevices, revokeTrusted } = useSession();
   const [panel, setPanel] = useState<Panel | null>(null);
   const [adaptive, setAdaptive] = useState(true);
-  const [dragging, setDragging] = useState(false);
+  const [dragging, setDragging] = useState(0);
+  const [view, setView] = useState<"transfers" | "devices" | "more">();
+  const [sender, setSender] = useState<string>();
+  const { dark, toggle } = useAppearance();
+  const cursor = useRef<HTMLDivElement>(null);
   const [pending, setPending] = useState<File[]>([]);
   const invitedFrom = useRef<string[]>([]);
   const input = useRef<HTMLInputElement>(null);
@@ -44,18 +38,27 @@ function App() {
 
   const prompt = useCallback(() => setPanel("prompt"), []);
   const queue = useTransferQueue(prompt);
-  const current = useHandoff(queue.items);
-  const handoff = dragging ? undefined : current;
+  const handoff = useHandoff(queue.items);
+  const previousCount = useRef(count);
+  const activeView = view ?? (count ? "transfers" : "devices");
+  function navigate(next: typeof view) {
+    setView(next);
+    if (matchMedia("(max-width:840px)").matches) window.scrollTo(0, 0);
+  }
   useEffect(() => {
+    if (count && !previousCount.current && view === "devices") setView("transfers");
+    previousCount.current = count;
     if (count && panel === "prompt") setPanel(pending.length ? "confirm" : null);
     if (panel === "pair" && devices.some(d => !invitedFrom.current.includes(d.id))) setPanel(null);
     if (panel === "confirm" && !count) setPanel("prompt");
-  }, [count, devices, panel, pending]);
+  }, [count, devices, panel, pending, view]);
   const signedIn = !!session;
   useEffect(() => {
     if (!signedIn) {
       setPanel(current => current === "help" ? current : null);
       setPending([]);
+      setView(undefined);
+      setSender(undefined);
     }
   }, [signedIn]);
 
@@ -91,6 +94,9 @@ function App() {
     }
     if (!ready()) return;
     queue.enqueue(selected, adaptive);
+    setSender(undefined);
+    navigate("transfers");
+    requestAnimationFrame(launchPlane);
   }
 
   function closePanel() {
@@ -98,14 +104,48 @@ function App() {
     setPanel(null);
   }
 
+  function choose() {
+    if (ready()) input.current?.click();
+  }
+  const shortcut = useEffectEvent((event: KeyboardEvent) => {
+    if (!session || panel || document.querySelector("dialog[open]") || !(event.metaKey || event.ctrlKey)) return;
+    if (event.key.toLowerCase() === "k") { event.preventDefault(); setPanel("commands"); }
+    if (event.key.toLowerCase() === "o") { event.preventDefault(); choose(); }
+  });
+  const drag = useEffectEvent((e: DragEvent) => {
+    if (e.type === "dragleave") {
+      if (!e.relatedTarget) setDragging(0);
+      return;
+    }
+    if (!e.dataTransfer?.types.includes("Files")) return;
+    e.preventDefault();
+    if (!session || panel || document.querySelector("dialog[open]")) { setDragging(0); return; }
+    if (e.type === "drop") {
+      setDragging(0);
+      send(Array.from(e.dataTransfer.files));
+      return;
+    }
+    setDragging(e.dataTransfer.items.length || 1);
+    if (cursor.current) cursor.current.style.translate = Math.min(e.clientX + 14, innerWidth - 125) + "px " + Math.min(e.clientY + 14, innerHeight - 60) + "px";
+  });
   const paste = useEffectEvent((e: ClipboardEvent) => {
-    if (panel || !session || !e.clipboardData?.files.length) return;
+    if (panel || document.querySelector("dialog[open]") || !session || !e.clipboardData?.files.length) return;
     e.preventDefault();
     send(Array.from(e.clipboardData.files), true);
   });
   useEffect(() => {
     document.addEventListener("paste", paste);
-    return () => document.removeEventListener("paste", paste);
+    document.addEventListener("keydown", shortcut);
+    document.addEventListener("dragover", drag);
+    document.addEventListener("drop", drag);
+    document.addEventListener("dragleave", drag);
+    return () => {
+      document.removeEventListener("paste", paste);
+      document.removeEventListener("keydown", shortcut);
+      document.removeEventListener("dragover", drag);
+      document.removeEventListener("drop", drag);
+      document.removeEventListener("dragleave", drag);
+    };
   }, []);
 
   const deviceList = <ul className="device-list">{devices.map(d => <DeviceRow key={d.id} device={d} />)}</ul>;
@@ -114,62 +154,46 @@ function App() {
     <header className={session ? "topbar" : "join-header"}>
       <div className="shell header-shell">
         <img className="brand" src="/synq-logo.svg" width="75" height="24" alt="Synq" />
-        {session && <span className={"network-badge" + (count > 0 && !error ? " connected" : " waiting")}>
-          <span className={count > 0 && !error ? "badge-dot live" : "badge-dot radar"} aria-hidden="true" />
-          {count > 0 && !error ? (
-            <>{count === 1 ? `Connected to ${devices[0].name}` : `Connected to ${count} devices`} · Local Wi-Fi</>
-          ) : (
-            <>{location.protocol === "https:" ? <><LockKeyhole size={14} /> Waiting for device · Encrypted</>
-              : <><Wifi size={14} /> Waiting for device · Local Wi-Fi</>}</>
-          )}
-        </span>}
         <div className="tools">
           {session && <>
             <Button variant="ghost" className="device-toggle" aria-label={status} onClick={() => setPanel("devices")}>
               <span className={"dot" + (!count ? " idle" : "")} />
               <span role="status" className="full-status">{status}</span>
               <span className="short-status">{error ? "Offline" : count + (count === 1 ? " device" : " devices")}</span>
-              <ChevronDown />
             </Button>
             <span className="divider" />
+            <Button className="quick" variant="ghost" aria-label="Quick actions" title="Quick actions" onClick={() => setPanel("commands")}><Keyboard /> <kbd>{pasteModifier} K</kbd></Button>
+            <Button size="icon" variant="ghost" aria-label={dark ? "Light mode" : "Dark mode"} onClick={toggle}>{dark ? <Sun/> : <Moon/>}</Button>
           </>}
           <Button size={session ? "icon" : "default"} variant="ghost" title="How to share" aria-label="How to share" onClick={() => setPanel("help")}><CircleHelp />{!session && "How to share"}</Button>
           {session && <Button size="icon" variant="ghost" title="Settings" aria-label="Settings" onClick={() => setPanel("settings")}><Settings /></Button>}
         </div>
       </div>
     </header>
-    <main className={session ? "workspace" : "join-page"}>
+    {notice && <div className="status-strip" role="status">
+      <CheckCircle2 size={17} />{notice}
+      <Button size="icon" variant="ghost" aria-label="Dismiss notification" onClick={() => setNotice("")}><X /></Button>
+    </div>}
+    <main data-view={activeView} className={session ? "workspace" : "join-page"}>
       {!session ? (
         <JoinSession {...{ connecting, join, error, discovered }} />
       ) : <>
         <div className="content">
           {error && <p className="error" role="alert">{error}</p>}
-          <section className={dragging ? "drop active" : handoff ? "drop in-flight" : "drop"}
-            onDragOver={e => { e.preventDefault(); setDragging(true); }}
-            onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false); }}
-            onDrop={e => { e.preventDefault(); setDragging(false); send(Array.from(e.dataTransfer.files)); }}>
-            {handoff
-              ? <Handoff key={handoff.id} item={handoff} />
-              : <Flight />}
-            <div className="drop-copy">
-              {!handoff && <>
-                <h1>{dragging ? (count ? "Release to share" : "Release to pair") : <><span className="desktop-copy">Drop files here</span><span className="mobile-copy">Send files</span></>}</h1>
-                <p className="paste-tip">or paste from clipboard <kbd>{pasteModifier}</kbd><kbd>V</kbd></p>
-              </>}
-              <input type="file" multiple ref={input} hidden onChange={e => {
-                send(Array.from(e.target.files ?? []));
-                e.target.value = "";
-              }} />
-              <div className="choose">
-                <Button variant="primary" disabled={!!error} onClick={() => { if (ready()) input.current?.click(); }}><Plus /> Choose files</Button>
-                {!handoff && <span>Up to 8 GiB per file</span>}
-              </div>
-            </div>
-          </section>
-          <Transfers files={files} queue={queue} devices={devices} name={name} />
+          <input type="file" multiple ref={input} hidden onChange={e => {
+            send(Array.from(e.target.files ?? []));
+            e.target.value = "";
+          }} />
+          <Transfers files={files} queue={queue} devices={devices} name={name}
+            sender={sender} clear={() => setSender(undefined)}
+            heading={handoff && <Handoff key={handoff.id} item={handoff} />}
+            sendButton={<Button className="send-files" variant="primary" disabled={!!error} onClick={choose}><Plus /> Send files</Button>} />
         </div>
         <div className="rail">
-          <ConnectionPanel devices={devices} count={count} error={error} pairing={pairing} onPair={pairAnother} />
+          <ConnectionPanel selected={sender} filter={id => {
+            setSender(id === sender ? undefined : id);
+            navigate("transfers");
+          }} devices={devices} count={count} error={error} pairing={pairing} onPair={pairAnother} />
           <section className="session-info" aria-label="Session settings">
             <button onClick={() => setPanel("settings")} title="Change device name">
               <CurrentDevice size={20} />
@@ -183,11 +207,33 @@ function App() {
             </button>
             {location.protocol === "https:" ? <div><LockKeyhole size={17} /> Encrypted connection</div>
               : <div><Wifi size={17} /> Local network only</div>}
+            <ActivityMeter items={queue.items} files={files} />
           </section>
         </div>
+        <nav className="mobile-nav" aria-label="Workspace">
+          <button aria-pressed={activeView === "transfers"} onClick={() => navigate("transfers")}><Files/>Transfers</button>
+          <button className="nav-devices" aria-pressed={activeView === "devices"} onClick={() => navigate("devices")}><Laptop/>Devices ({count})</button>
+          <button aria-pressed={activeView === "more"} onClick={() => navigate("more")}><PanelsTopLeft/>More</button>
+        </nav>
+        {dragging > 0 && <div className="drag-surface">
+          <strong>{count ? "Release to share" : "Release to pair"}</strong>
+          <div ref={cursor}><Files size={20}/> {dragging} {dragging === 1 ? "file" : "files"}</div>
+        </div>}
       </>}
     </main>
     {panel && <Modal key={panel} title={panels[panel]} close={closePanel}>
+      {panel === "commands" && <Commands actions={[
+        ["Send files", () => { closePanel(); choose(); }, pasteModifier + " O"],
+        ["Pair a device", pairAnother],
+        ["Search transfers", () => {
+          closePanel(); navigate("transfers");
+          requestAnimationFrame(() => document.querySelector<HTMLInputElement>(".search input")?.focus());
+        }],
+        ["Connected devices", () => setPanel("devices")],
+        ["Settings", () => setPanel("settings")],
+        [dark ? "Light mode" : "Dark mode", () => { toggle(); closePanel(); }],
+        ["How to share", () => setPanel("help")],
+      ]}/>}
       {panel === "confirm" && <div className="devices">
         <h2>Share {pending.length} {pending.length === 1 ? "file" : "files"}?</h2>
         <ol className="send-order">{pending.map((file, index) => {
@@ -230,10 +276,7 @@ function App() {
       </div>}
       {(panel === "pair" || panel === "prompt") && <Pairing {...pairing} prompt={panel === "prompt"} />}
     </Modal>}
-    {notice && <div className="toast" role="status">
-      <CheckCircle2 size={19} />{notice}
-      <Button size="icon" variant="ghost" aria-label="Dismiss notification" onClick={() => setNotice("")}><X /></Button>
-    </div>}
+
   </>;
 }
 

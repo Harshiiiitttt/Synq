@@ -100,6 +100,15 @@ class MainActivity : FlutterActivity() {
                             result.error("share_link", error.message, null)
                         }
                     }
+                    "deviceName" -> {
+                        val model = Build.MODEL.trim()
+                        val brand = Build.MANUFACTURER.trim().lowercase().replaceFirstChar { it.uppercase() }
+                        result.success(when {
+                            model.isBlank() || model.equals("unknown", true) -> "Android phone"
+                            model.startsWith(brand, ignoreCase = true) -> model
+                            else -> "$brand $model"
+                        })
+                    }
                     "storageDir" -> {
                         result.success(filesDir.absolutePath)
                     }

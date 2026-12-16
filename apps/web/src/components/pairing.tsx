@@ -81,13 +81,17 @@ export function Pairing({
     <div className="pair-content">
       <h2>{prompt ? "Connect a device first" : "Pair a device"}</h2>
       <p>{loopback ? "This test session only works in another browser profile on this computer."
-        : "Scan this QR code with the Synq app or camera to connect instantly — no code needed."}</p>
+        : "Scan with Synq or your camera on the same network."}</p>
       {url ? <>
         {!loopback && <div className="qr-frame">
-          <PairingQr url={url} />
+          <PairingQr key={url} url={url} />
         </div>}
         <div className="expiry">
-          <Clock3 size={15} />
+          <svg className="expiry-ring" width="17" height="17" viewBox="0 0 20 20" aria-hidden="true">
+            <circle cx="10" cy="10" r="8" fill="none" stroke="currentColor" opacity=".18" strokeWidth="2" />
+            <circle cx="10" cy="10" r="8" fill="none" stroke="currentColor" strokeWidth="2" pathLength="600"
+              strokeDasharray="600" strokeDashoffset={600 - Math.min(600, remaining ?? 600)} transform="rotate(-90 10 10)" />
+          </svg>
           {remaining === null ? "Single-use QR & link" : <>Expires in <time>{formatTimer(remaining)}</time></>}
           <Button variant="ghost" size="icon" title="Replace invitation link" aria-label="Replace invitation link" disabled={creating} onClick={createInvite}>
             <RefreshCw className={creating ? "spinner" : ""} />
@@ -111,7 +115,7 @@ export function Pairing({
       </div>}
       {isHost && (
         <div className="pin-box">
-          <span className="pin-label">Or enter 6-digit code (for links / manual)</span>
+          <span className="pin-label">Or use this pairing code</span>
           {activePin ? (
             <div className="pin-row">
               <strong className="pin-code" aria-label={`Pairing code ${activePin.split("").join(" ")}`}>

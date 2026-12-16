@@ -78,6 +78,7 @@ class PhoneSession extends StatefulWidget {
 }
 
 class _PhoneSessionState extends State<PhoneSession> {
+  String deviceName = Platform.isIOS ? 'iPhone' : 'Android phone';
   static const _sharing = MethodChannel('synq/sharing');
   static const _links = MethodChannel('synq/links');
   static const _updates = MethodChannel('synq/updates');
@@ -214,6 +215,19 @@ class _PhoneSessionState extends State<PhoneSession> {
     } catch (_) {
       // Fallback to systemTemp on platforms without custom channel implementation.
     }
+    try {
+      final model = await _sharing.invokeMethod<String>('deviceName');
+      if (model != null &&
+          model.trim().isNotEmpty &&
+          model.length <= 40 &&
+          !RegExp(r'[\x00-\x1f\x7f]').hasMatch(model)) {
+        deviceName = model.trim();
+      }
+    } on MissingPluginException {
+      // Other platforms use the device type.
+    } on PlatformException {
+      // Model unavailable.
+    }
     appStorageDir = baseDir;
     // Clean up any leftover temporary session folders from a previous crash.
     final staleSessions = Directory(
@@ -266,6 +280,7 @@ class _PhoneSessionState extends State<PhoneSession> {
 
   @override
   void dispose() {
+    _messageTimer?.cancel();
     timer?.cancel();
     discovery?.stop();
     unawaited(host?.close());
@@ -274,11 +289,28 @@ class _PhoneSessionState extends State<PhoneSession> {
     super.dispose();
   }
 
+  Timer? _messageTimer;
   void notify(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
+    _messageTimer?.cancel();
+    final messenger = ScaffoldMessenger.of(context);
+    messenger
+      ..clearMaterialBanners()
+      ..showMaterialBanner(
+        MaterialBanner(
+          content: Text(message),
+          actions: [
+            IconButton(
+              tooltip: 'Dismiss',
+              onPressed: messenger.hideCurrentMaterialBanner,
+              icon: const Icon(Icons.close),
+            ),
+          ],
+        ),
+      );
+    _messageTimer = Timer(const Duration(seconds: 4), () {
+      if (mounted) messenger.hideCurrentMaterialBanner();
+    });
   }
 
   Future<void> start() async {
@@ -325,6 +357,7 @@ class _PhoneSessionState extends State<PhoneSession> {
             data.lengthInBytes,
           );
         },
+        deviceName: deviceName,
         trustStore: trustStore,
         discovery: discovery,
         storageRoot: appStorageDir == null
@@ -417,7 +450,11 @@ class _PhoneSessionState extends State<PhoneSession> {
       error = null;
     });
     try {
-      final peer = await PeerClient.pairWithQr(raw, trustStore: trustStore);
+      final peer = await PeerClient.pairWithQr(
+        raw,
+        deviceName: deviceName,
+        trustStore: trustStore,
+      );
       if (!mounted) {
         await peer.close();
         return;
@@ -480,6 +517,7 @@ class _PhoneSessionState extends State<PhoneSession> {
           trusted,
           originOverride: peer.origin,
           fingerprintOverride: peer.fingerprint,
+          deviceName: deviceName,
           trustStore: trustStore,
         );
         if (!mounted) {
@@ -506,6 +544,7 @@ class _PhoneSessionState extends State<PhoneSession> {
         origin: peer.origin,
         code: code,
         fingerprint: peer.fingerprint,
+        deviceName: deviceName,
         trustStore: trustStore,
       );
       if (!mounted) {
@@ -621,6 +660,7 @@ class _PhoneSessionState extends State<PhoneSession> {
         origin: parsed.origin,
         code: result.code,
         fingerprint: parsed.fingerprint,
+        deviceName: deviceName,
         trustStore: trustStore,
       );
       if (!mounted) {
@@ -633,6 +673,37 @@ class _PhoneSessionState extends State<PhoneSession> {
     } finally {
       if (mounted) setState(() => busy = false);
     }
+  }
+
+  Future<String?> _editLabel(BuildContext context, Map<String, dynamic> item) {
+    var label = item['label'] as String? ?? '';
+    return showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Device label'),
+        content: TextFormField(
+          initialValue: label,
+          autofocus: true,
+          maxLength: 40,
+          decoration: InputDecoration(
+            hintText: item['name'] as String,
+            helperText: 'Only shown in this list',
+          ),
+          onChanged: (value) => label = value,
+          onFieldSubmitted: (value) => Navigator.pop(ctx, value),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, label),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> openTrusted() async {
@@ -699,6 +770,7 @@ class _PhoneSessionState extends State<PhoneSession> {
                               try {
                                 final connected = await PeerClient.pairTrusted(
                                   item,
+                                  deviceName: deviceName,
                                   trustStore: store,
                                 );
                                 if (mounted) {
@@ -717,16 +789,32 @@ class _PhoneSessionState extends State<PhoneSession> {
                 if (clients.isNotEmpty) ...[
                   const SizedBox(height: 12),
                   const Text(
-                    'Devices trusted to connect to this phone',
+                    'Trusted on this phone · Tap to label',
                     style: TextStyle(fontWeight: FontWeight.w700, color: ink),
                   ),
                   const SizedBox(height: 6),
                   for (final item in clients)
                     ListTile(
                       contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.devices_rounded, color: blue),
-                      title: Text(item['name'] as String),
-                      subtitle: const Text('Can reconnect automatically'),
+                      leading: Icon(
+                        RegExp(
+                              'phone|android|pixel|galaxy|nothing',
+                              caseSensitive: false,
+                            ).hasMatch(item['name'] as String)
+                            ? Icons.smartphone
+                            : (item['name'] as String).contains('iPad')
+                            ? Icons.tablet_mac
+                            : Icons.devices_rounded,
+                        color: blue,
+                      ),
+                      title: Text((item['label'] ?? item['name']) as String),
+                      onTap: () async {
+                        final label = await _editLabel(ctx, item);
+                        if (label == null || !ctx.mounted) return;
+                        store.labelClient(item['id'] as String, label);
+                        setSheetState(() {});
+                      },
+                      subtitle: Text(_lastSeen(ctx, item['lastSeen'] as num?)),
                       trailing: IconButton(
                         tooltip: 'Revoke',
                         icon: const Icon(Icons.delete_outline_rounded),
@@ -744,6 +832,13 @@ class _PhoneSessionState extends State<PhoneSession> {
         },
       ),
     );
+  }
+
+  String _lastSeen(BuildContext context, num? seconds) {
+    if (seconds == null || seconds <= 0) return 'Trusted device';
+    final time = DateTime.fromMillisecondsSinceEpoch((seconds * 1000).round());
+    final local = MaterialLocalizations.of(context);
+    return 'Last seen ${local.formatShortDate(time)} · ${local.formatTimeOfDay(TimeOfDay.fromDateTime(time))}';
   }
 
   Future<void> _disconnectClient() async {

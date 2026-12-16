@@ -154,6 +154,12 @@ export function useTransferQueue(onNoRecipient: () => void) {
     setItems((previous) => [...previous.filter((item) => item.stage !== "sent" && item.stage !== "cancelled"), ...added]);
   }
 
+  function pause(id: string) {
+    if (active.current?.id !== id) return;
+    active.current.controller.abort();
+    update(id, { stage: "paused", speed: 0 });
+  }
+
   function resume(id: string) {
     update(id, { stage: "queued", detail: undefined });
   }
@@ -181,5 +187,5 @@ export function useTransferQueue(onNoRecipient: () => void) {
     }
   }
 
-  return { items, enqueue, resume, cancel, localFile: (id: string) => sent.current.get(id) };
+  return { items, enqueue, pause, resume, cancel, localFile: (id: string) => sent.current.get(id) };
 }

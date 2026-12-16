@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:synq_mobile/dashboard.dart';
 import 'package:synq_mobile/lan_discovery.dart';
@@ -41,14 +42,36 @@ void main() {
         await tester.pumpAndSettle();
       }
 
+      String? clipboard;
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          clipboard = call.arguments['text'] as String;
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
       await render(130);
       await tester.tap(find.byTooltip('Pair another device'));
       await tester.pumpAndSettle();
       expect(find.text('2:10'), findsOneWidget);
+      await tester.ensureVisible(find.text('Copy invite link'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Copy invite link'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(clipboard, 'https://192.168.1.3:5678/?pair=abc');
+      expect(find.text('Copied'), findsOneWidget);
+      expect(find.byType(SnackBar), findsNothing);
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+      expect(find.text('Copy invite link'), findsOneWidget);
       await render(129);
       expect(find.text('2:09'), findsOneWidget);
       await render(128, joined: true);
-      expect(find.text('Copy link'), findsNothing);
+      expect(find.text('Copy invite link'), findsNothing);
       expect(find.text('2 devices'), findsOneWidget);
     },
   );

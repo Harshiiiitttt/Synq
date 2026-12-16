@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -17,53 +18,10 @@ final _random = Random.secure();
 String _token() =>
     base64Url.encode(List.generate(24, (_) => _random.nextInt(256)));
 const _maxBytes = 8 * 1024 * 1024 * 1024;
+const _syncInterval = 8 * 1024 * 1024;
 const _guestLife = 8 * 60 * 60;
 const _presenceGraceMs = 30000;
 const _phone = 'phone';
-const _legacyNames = {
-  'Android phone',
-  'Synq mobile',
-  'Android device',
-  'Windows computer',
-  'iPhone',
-  'iPad',
-  'Mac',
-  'Browser',
-};
-
-String _nickname([Set<String> taken = const {}]) {
-  const first = [
-    'Disco',
-    'Waffle',
-    'Sneaky',
-    'Cosmic',
-    'Sleepy',
-    'Funky',
-    'Spicy',
-    'Pickle',
-    'Turbo',
-    'Bouncy',
-  ];
-  const last = [
-    'Capybara',
-    'Wizard',
-    'Otter',
-    'Noodle',
-    'Panda',
-    'Muffin',
-    'Penguin',
-    'Badger',
-    'Goose',
-    'Walrus',
-  ];
-  final available = [
-    for (final a in first)
-      for (final b in last)
-        if (!taken.contains('$a $b')) '$a $b',
-  ];
-  return available[_random.nextInt(available.length)];
-}
-
 final _digest = RegExp(r'^[a-f0-9]{64}$');
 
 class _Problem implements Exception {
@@ -176,7 +134,7 @@ class PhoneHost {
   final _cookie = 'synq_${_token()}';
   final _clock = Stopwatch()..start();
   final _guests = <String, _Guest>{};
-  final hostName = _nickname();
+  final String hostName;
   final _pending = <String, _Entry>{};
   final _published = <String, _Entry>{};
   final _locks = <String, Completer<void>>{};
@@ -193,10 +151,12 @@ class PhoneHost {
     this.fingerprint,
     this._trustStore,
     this._discovery,
+    this.hostName,
   );
   static Future<PhoneHost> start({
     required InternetAddress address,
     required LoadAsset loadAsset,
+    String? deviceName,
     TrustStore? trustStore,
     LanDiscovery? discovery,
     Directory? storageRoot,
@@ -223,6 +183,9 @@ class PhoneHost {
               tls.fingerprint,
               trustStore,
               discovery,
+              _name(
+                deviceName ?? (Platform.isIOS ? 'iPhone' : 'Android phone'),
+              ),
             )
             ..renewPin()
             ..renewQr();
@@ -471,7 +434,7 @@ class PhoneHost {
       ..set(
         'Content-Security-Policy',
         "default-src 'self'; img-src 'self' blob:; media-src 'self' blob:; "
-        "object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+            "object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
       );
     try {
       final headers = request.headers;
@@ -618,14 +581,26 @@ class PhoneHost {
     };
   }
 
-  String _newNickname() =>
-      _nickname({hostName, for (final guest in _guests.values) guest.name});
+  String _availableName(String base, String? id) {
+    final taken = {
+      hostName,
+      for (final guest in _guests.values)
+        if (guest.id != id) guest.name,
+    };
+    var name = base;
+    for (var n = 2; taken.contains(name); n++) {
+      final suffix = ' $n';
+      name =
+          '${base.length + suffix.length > 40 ? base.substring(0, 40 - suffix.length) : base}$suffix';
+    }
+    return name;
+  }
 
   JsonMap _pair(JsonMap body, String? key, HttpResponse response) {
     final code = body['code'];
     final old = _guests[key];
-    final name = body['name'] == null || _legacyNames.contains(body['name'])
-        ? old?.name ?? _newNickname()
+    final baseName = body['name'] == null
+        ? old?.name ?? 'Browser'
         : _name(body['name']);
     if (_guests.length >= 32 && old == null) {
       throw _Problem(409, 'Session full.');
@@ -660,6 +635,7 @@ class PhoneHost {
             ? preferredId
             : _token());
     final token = _token();
+    final name = _availableName(baseName, guestId);
     final guest = _guests[token] = _Guest(guestId, name, _now);
     response.cookies.add(
       Cookie(_cookie, token)
@@ -696,10 +672,7 @@ class PhoneHost {
     if (_guests.length >= 32 && old == null) {
       throw _Problem(409, 'Session full.');
     }
-    final requestedName =
-        body['name'] is String && !_legacyNames.contains(body['name'])
-        ? _name(body['name'])
-        : null;
+    final requestedName = body['name'] is String ? _name(body['name']) : null;
     final verified = store.verifyClient(
       deviceId,
       trustToken,
@@ -710,9 +683,7 @@ class PhoneHost {
     }
     _guests.remove(key);
     final token = _token();
-    final name =
-        requestedName ??
-        (_legacyNames.contains(verified.name) ? _newNickname() : verified.name);
+    final name = _availableName(requestedName ?? verified.name, verified.id);
     if (name != verified.name) store.renameClient(verified.id, name);
     final guest = _guests[token] = _Guest(verified.id, name, _now);
     response.cookies.add(
@@ -792,7 +763,12 @@ class PhoneHost {
           await out.setPosition(entry.offset);
         }
         await out.writeFrom(bytes);
-        await out.flush();
+        // Closing each write keeps the session's verified offset resumable.
+        final end = entry.offset + bytes.length;
+        if (end == entry.size ||
+            end ~/ _syncInterval != entry.offset ~/ _syncInterval) {
+          await out.flush();
+        }
       } finally {
         await out.close();
       }
@@ -802,8 +778,7 @@ class PhoneHost {
     }
     if (r.method == 'POST' && action == '/complete') {
       if (entry.offset != entry.size) throw _Problem(409, 'Missing chunks.');
-      if ((await sha256.bind(entry.file.openRead()).single).toString() !=
-          entry.hash) {
+      if (await _fileHash(entry.file.path) != entry.hash) {
         entry.failed = true;
         throw _Problem(422, 'File checksum verification failed.');
       }
@@ -850,7 +825,10 @@ class PhoneHost {
         // Reported below.
       }
       if (length != entry.size) {
-        throw _Problem(410, 'The phone no longer has this file. Share it again.');
+        throw _Problem(
+          410,
+          'The phone no longer has this file. Share it again.',
+        );
       }
     }
     response.contentLength = end - start;
@@ -882,15 +860,24 @@ class PhoneHost {
   }
 }
 
+Future<String> _fileHash(String path) => Isolate.run(() async {
+  return (await sha256.bind(File(path).openRead()).single).toString();
+});
+
+Future<String> _chunkHash(Uint8List bytes) {
+  if (bytes.length < 256 * 1024) {
+    return Future.value(sha256.convert(bytes).toString());
+  }
+  return Isolate.run(() => sha256.convert(bytes).toString());
+}
+
 Future<Uint8List> _read(HttpRequest r, int limit, {String? checksum}) async {
   final length = r.contentLength;
   if (length > limit) throw _Problem(413, 'Request too large.');
   final buffer = length >= 0 ? Uint8List(length) : null;
   final parts = buffer == null ? BytesBuilder(copy: false) : null;
   var received = 0;
-  // Feed SHA-256 from TLS records as they arrive. This avoids a synchronous
-  // multi-MiB hash on the UI isolate after the last record arrives.
-  final stream = r.timeout(const Duration(seconds: 30)).map((bytes) {
+  await for (final bytes in r.timeout(const Duration(seconds: 30))) {
     final end = received + bytes.length;
     if (end > (buffer?.length ?? limit)) {
       throw _Problem(413, 'Request too large.');
@@ -901,20 +888,16 @@ Future<Uint8List> _read(HttpRequest r, int limit, {String? checksum}) async {
       parts!.add(bytes);
     }
     received = end;
-    return bytes;
-  });
-  if (checksum == null) {
-    await stream.drain<void>();
-  } else {
-    final digest = await sha256.bind(stream).single;
-    if (received == 0 || digest.toString() != checksum) {
-      throw _Problem(422, 'Chunk checksum verification failed.');
-    }
   }
   if (length >= 0 && received != length) {
     throw _Problem(400, 'Interrupted request.');
   }
-  return buffer ?? parts!.takeBytes();
+  final data = buffer ?? parts!.takeBytes();
+  if (checksum != null &&
+      (received == 0 || await _chunkHash(data) != checksum)) {
+    throw _Problem(422, 'Chunk checksum verification failed.');
+  }
+  return data;
 }
 
 Future<JsonMap> _json(HttpRequest r) async {

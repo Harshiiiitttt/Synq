@@ -76,7 +76,7 @@ def test_room_distinguishes_two_phones_and_follows_renames(companion):
         host.post("/api/invite", headers=POST)
         two = second.post("/api/pair", headers=POST, json={"code": session.invite, "name": "Android phone"}).json()
         names = {me["name"], one["name"], two["name"]}
-        assert len(names) == 3 and "Android phone" not in names
+        assert names == {me["name"], "Android phone", "Android phone 2"} and len(names) == 3
         for client in (first, second):
             assert send(client, "same.txt", b"file").status_code == 201
         before = host.get("/api/files").json()

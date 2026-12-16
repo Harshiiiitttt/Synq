@@ -26,12 +26,28 @@ type Status = {
 export type Invite = Invitation & { deadline?: number; pinDeadline?: number };
 
 export const loopback = ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname);
-export const isMobileBrowser = /Android|iPhone|iPad/i.test(navigator.userAgent);
-const device = /Android/.test(navigator.userAgent) ? "Android device"
-  : /iPhone/.test(navigator.userAgent) ? "iPhone"
-  : /iPad/.test(navigator.userAgent) ? "iPad"
-  : /Windows/.test(navigator.userAgent) ? "Windows computer"
-  : /Macintosh/.test(navigator.userAgent) ? "Mac" : "Browser";
+export const isMobileBrowser = /Android|iPhone|iPad/i.test(navigator.userAgent) ||
+  (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+const ua = navigator.userAgent;
+const device = /iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) ? "iPad"
+  : /iPhone/.test(ua) ? "iPhone" : /Android/.test(ua) ? (/Mobile/.test(ua) ? "Android phone" : "Android tablet")
+  : /Windows/.test(ua) ? "Windows PC" : /Macintosh/.test(ua) ? "Mac"
+  : /CrOS/.test(ua) ? "Chromebook" : /Linux/.test(ua) ? "Linux PC" : "Browser";
+
+// A display label only. Authentication still requires a code, invitation, or trust token.
+async function deviceName() {
+  try {
+    const alias = localStorage.getItem("synq.deviceName");
+    if (alias && alias.length <= 40) return alias;
+  } catch { /* Storage may be disabled. */ }
+  if (!/Android/.test(ua)) return device;
+  const hints = (navigator as Navigator & {
+    userAgentData?: { getHighEntropyValues(keys: string[]): Promise<{ model?: string }> };
+  }).userAgentData;
+  const info = await hints?.getHighEntropyValues(["model"]).catch(() => undefined);
+  const model = (info?.model || ua.match(/Android [^;)]+;\s*(?:[a-z]{2}-[A-Z]{2};\s*)?([^;)]+?) Build\//)?.[1] || "").trim();
+  return model.length > 1 && model.length <= 40 && !/^(unknown|generic)$/i.test(model) ? model : device;
+}
 
 const TRUST_STORAGE_KEY = "synq.trustedHosts.v1";
 
@@ -116,7 +132,7 @@ export function useSession() {
     try {
       let status: Status;
       if (code) {
-        status = await request<Status>("/api/pair", "POST", { code, trust: true });
+        status = await request<Status>("/api/pair", "POST", { code, trust: true, name: await deviceName() });
         if (status.trust) saveTrustGrant(status.trust);
       } else {
         try {
@@ -129,6 +145,7 @@ export function useSession() {
           if (!stored) throw err;
           try {
             status = await request<Status>("/api/pair/trusted", "POST", {
+              name: await deviceName(),
               deviceId: stored.deviceId,
               trustToken: stored.trustToken,
             });
@@ -337,6 +354,7 @@ export function useSession() {
 
   async function rename(name: string) {
     const result = await request<{ name: string }>("/api/session/name", "POST", { name });
+    try { localStorage.setItem("synq.deviceName", result.name); } catch { /* Session-only name. */ }
     setSession((previous) => previous && { ...previous, name: result.name });
   }
 

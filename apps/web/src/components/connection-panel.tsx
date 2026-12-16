@@ -12,10 +12,12 @@ type Props = {
   count: number;
   error: string;
   pairing: ReturnType<typeof useSession>["pairing"];
+  selected?: string;
+  filter: (id: string) => void;
   onPair: () => void;
 };
 
-export function ConnectionPanel({ devices, count, error, pairing, onPair }: Props) {
+export function ConnectionPanel({ devices, count, error, pairing, onPair, selected, filter }: Props) {
   const inviteHeight = useRef(0);
   const connected = count > 0;
   const transition = useCallback((panel: HTMLElement | null) => {
@@ -42,7 +44,7 @@ export function ConnectionPanel({ devices, count, error, pairing, onPair }: Prop
     <aside key="devices" className="connections" ref={transition}>
       <h2>Connected devices <span>{count}</span></h2>
       <ul className="device-list">
-        {devices.map(device => <DeviceRow key={device.id} device={device} />)}
+        {devices.map(device => <DeviceRow key={device.id} device={device} active={selected === device.id} filter={() => filter(device.id)} />)}
       </ul>
       <p>Files are shared with everyone in this session.</p>
       <Button className="pair-another" variant="outline" onClick={onPair}>

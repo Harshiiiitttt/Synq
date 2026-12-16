@@ -276,9 +276,62 @@ class _WorkspaceState extends State<_Workspace> {
   }
 }
 
-class _Pairing extends StatelessWidget {
+class _Pairing extends StatefulWidget {
   const _Pairing({required this.data});
   final Dashboard data;
+
+  @override
+  State<_Pairing> createState() => _PairingState();
+}
+
+class _PairingState extends State<_Pairing> {
+  Dashboard get data => widget.data;
+  Timer? _reset;
+  String? _copied;
+  String? _problem;
+
+  @override
+  void dispose() {
+    _reset?.cancel();
+    super.dispose();
+  }
+
+  void _feedback({String? copied, String? problem}) {
+    if (!mounted) return;
+    _reset?.cancel();
+    setState(() {
+      _copied = copied;
+      _problem = problem;
+    });
+    _reset = Timer(Duration(seconds: problem == null ? 2 : 4), () {
+      if (mounted) {
+        setState(() {
+          _copied = null;
+          _problem = null;
+        });
+      }
+    });
+  }
+
+  Future<void> _copy(String value) async {
+    try {
+      await Clipboard.setData(ClipboardData(text: value));
+      _feedback(copied: value);
+    } on PlatformException {
+      _feedback(problem: 'Could not copy. Try sharing the link.');
+    }
+  }
+
+  Widget _copyLabel(String value, String label) => Semantics(
+    liveRegion: true,
+    child: AnimatedSwitcher(
+      duration: _motion(context),
+      child: Text(
+        _copied == value ? 'Copied' : label,
+        key: ValueKey(_copied == value),
+      ),
+    ),
+  );
 
   Future<void> _share(BuildContext context, String url) async {
     try {
@@ -286,13 +339,7 @@ class _Pairing extends StatelessWidget {
         'synq/sharing',
       ).invokeMethod<void>('shareLink', url);
     } on PlatformException {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Unable to share. Copy the link instead.'),
-          ),
-        );
-      }
+      _feedback(problem: 'Unable to share. Copy the link instead.');
     }
   }
 
@@ -309,6 +356,8 @@ class _Pairing extends StatelessWidget {
           textAlign: TextAlign.center,
         ),
         const SizedBox(height: 8),
+        if (_problem != null)
+          Semantics(liveRegion: true, child: Text(_problem!)),
         if (d.devices.isEmpty) const Text('Waiting for a device…', style: body),
         if (d.fingerprint != null) ...[
           const SizedBox(height: 16),
@@ -357,7 +406,28 @@ class _Pairing extends StatelessWidget {
           textAlign: TextAlign.center,
         ),
         const SizedBox(height: 6),
-        SelectableText(d.address!, style: _label, textAlign: TextAlign.center),
+        Wrap(
+          spacing: 8,
+          alignment: WrapAlignment.center,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            SelectableText(
+              d.address!,
+              style: _label,
+              textAlign: TextAlign.center,
+            ),
+            TextButton.icon(
+              onPressed: () => _copy(d.address!),
+              icon: Icon(
+                _copied == d.address!
+                    ? Icons.check_rounded
+                    : Icons.copy_outlined,
+                size: 18,
+              ),
+              label: _copyLabel(d.address!, 'Copy address'),
+            ),
+          ],
+        ),
         if (d.pin.length == 6) ...[
           const SizedBox(height: 14),
           SelectableText(
@@ -386,16 +456,12 @@ class _Pairing extends StatelessWidget {
             alignment: WrapAlignment.center,
             children: [
               OutlinedButton.icon(
-                onPressed: () async {
-                  await Clipboard.setData(ClipboardData(text: qr));
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Invitation link copied')),
-                    );
-                  }
-                },
-                icon: const Icon(Icons.copy_outlined, size: 18),
-                label: const Text('Copy link'),
+                onPressed: () => _copy(qr),
+                icon: Icon(
+                  _copied == qr ? Icons.check_rounded : Icons.copy_outlined,
+                  size: 18,
+                ),
+                label: _copyLabel(qr, 'Copy invite link'),
               ),
               if (Platform.isIOS || Platform.isAndroid)
                 FilledButton.icon(

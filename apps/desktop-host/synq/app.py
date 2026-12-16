@@ -34,17 +34,18 @@ MAX_SESSION_BYTES = 16 * 1024**3
 MAX_FILES = 256
 MAX_UPLOADS = 4
 MAX_CHUNK_BYTES = 4 * 1024**2
+SYNC_INTERVAL = 8 * 1024**2
 TransferMode = Literal["adaptive", "fixed"]
 
 
-LEGACY_NAMES = {"Android phone", "Synq mobile", "Android device", "Windows computer", "iPhone", "iPad", "Mac", "Browser"}
-
-
-def nickname(taken=()):
-    first = ("Disco", "Waffle", "Sneaky", "Cosmic", "Sleepy", "Funky", "Spicy", "Pickle", "Turbo", "Bouncy")
-    last = ("Capybara", "Wizard", "Otter", "Noodle", "Panda", "Muffin", "Penguin", "Badger", "Goose", "Walrus")
-    # A room has at most 32 members.
-    return secrets.choice([f"{a} {b}" for a in first for b in last if f"{a} {b}" not in taken])
+def device_label(base, taken):
+    label = base
+    index = 2
+    while label in taken:
+        suffix = f" {index}"
+        label = base[:40 - len(suffix)] + suffix
+        index += 1
+    return label
 
 
 @dataclass
@@ -142,7 +143,7 @@ class Session:
     directory: Path
     host_key: str = field(default_factory=lambda: secrets.token_urlsafe(32))
     cookie: str = field(default_factory=lambda: f"synq_{secrets.token_hex(8)}")
-    host_name: str = field(default_factory=nickname)
+    host_name: str = "Computer"
     invite: str = ""
     invite_revision: int = 0
     invite_until: float = 0
@@ -202,13 +203,20 @@ def validate_filename(name: str) -> None:
         raise HTTPException(400, "The file name contains unsupported characters.")
 
 
-def append_chunk(path: Path, offset: int, data: bytearray) -> None:
+def append_chunk(path: Path, offset: int, data: bytearray, checksum: str, size: int) -> None:
+    if not data or hashlib.sha256(data).hexdigest() != checksum:
+        raise HTTPException(422, "Chunk checksum verification failed.")
+    end = offset + len(data)
     with path.open("r+b") as output:
-        output.seek(offset)
+        if output.seek(0, os.SEEK_END) != offset:
+            output.seek(offset)
+            output.truncate()
         output.write(data)
-        output.truncate()
-        output.flush()
-        os.fsync(output.fileno())
+        # Resume state lives in this session. Close every write before ACK,
+        # and force storage at each boundary and before final verification.
+        if end == size or end // SYNC_INTERVAL != offset // SYNC_INTERVAL:
+            output.flush()
+            os.fsync(output.fileno())
 
 
 def file_digest(path: Path) -> str:
@@ -291,14 +299,14 @@ def create_app(session: Session, web: Path | None = None) -> FastAPI:
         token = secrets.token_urlsafe(32)
         credential = SessionMember(role, now + COOKIE_AGE, now)
         requested = (name or "").strip()
-        if not requested or requested in LEGACY_NAMES:
+        if not requested:
             requested = previous.name if previous else ""
         if role == "host":
             credential.name = requested or session.host_name
             session.host_name = credential.name
         else:
             taken = {session.host_name, *(m.name for m in session.members.values())}
-            credential.name = requested or nickname(taken)
+            credential.name = device_label(requested or "Browser", taken)
         if preferred_device_id and re.fullmatch(r"[A-Za-z0-9_-]{8,64}", preferred_device_id):
             credential.device_id = preferred_device_id
         elif previous is not None:
@@ -398,8 +406,6 @@ def create_app(session: Session, web: Path | None = None) -> FastAPI:
         if len(session.members) >= 32 and current_token not in session.members:
             raise HTTPException(409, "The session is full.")
         requested = (body.name or "").strip()
-        if requested in LEGACY_NAMES:
-            requested = ""
         verified = session.trust_store.verify(
             body.deviceId,
             body.trustToken,
@@ -664,11 +670,10 @@ def create_app(session: Session, web: Path | None = None) -> FastAPI:
                         data.extend(part)
             except (TimeoutError, ClientDisconnect):
                 raise HTTPException(408, "Chunk interrupted. Resume from the last verified offset.")
-            if not data or hashlib.sha256(data).hexdigest() != checksum:
-                raise HTTPException(422, "Chunk checksum verification failed.")
             try:
                 await anyio.to_thread.run_sync(
-                    append_chunk, session.directory / f"{transfer_id}.partial", offset, data
+                    append_chunk, session.directory / f"{transfer_id}.partial", offset,
+                    data, checksum, transfer.manifest.size,
                 )
             except OSError:
                 raise HTTPException(507, "The host could not save the chunk.")

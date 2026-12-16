@@ -77,6 +77,8 @@ import UIKit
         }
         presenter.present(share, animated: true)
         result(nil)
+      } else if call.method == "deviceName" {
+        result(UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone")
       } else if call.method == "storageDir" {
         if let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
           try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
