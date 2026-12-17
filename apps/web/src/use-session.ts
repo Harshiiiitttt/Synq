@@ -172,24 +172,28 @@ export function useSession() {
 
   useEffect(() => { void connect(initialCode); }, [connect]);
 
+  const discoveryRequest = useRef(0);
+  const refreshDiscovery = useCallback(async () => {
+    const id = ++discoveryRequest.current;
+    try {
+      const list = await request<DiscoveredDevice[]>("/api/discovery");
+      if (id === discoveryRequest.current && Array.isArray(list)) {
+        setDiscovered(list.filter(host => /^https?:\/\//i.test(host.origin)));
+      }
+    } catch {
+      // Discovery is optional on older hosts.
+    }
+  }, []);
+
   // Poll LAN discovery both before and after signing in.
   useEffect(() => {
-    let active = true;
-    async function pollDiscovery() {
-      try {
-        const list = await request<DiscoveredDevice[]>("/api/discovery");
-        if (active && Array.isArray(list)) setDiscovered(list);
-      } catch {
-        // Older hosts without discovery simply return 404.
-      }
-    }
-    void pollDiscovery();
-    const timer = window.setInterval(pollDiscovery, 4000);
+    void refreshDiscovery();
+    const timer = window.setInterval(refreshDiscovery, 4000);
     return () => {
-      active = false;
+      discoveryRequest.current++;
       window.clearInterval(timer);
     };
-  }, []);
+  }, [refreshDiscovery]);
 
   function join(value: string) {
     const pin = value.replace(/\s/g, "");
@@ -369,6 +373,7 @@ export function useSession() {
     notice,
     setNotice,
     discovered,
+    refreshDiscovery,
     trustedDevices,
     revokeTrusted,
     pairing: {

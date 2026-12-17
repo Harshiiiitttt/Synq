@@ -302,7 +302,11 @@ class PeerClient {
     );
     if (filesResp is List) {
       files = [
-        for (final item in filesResp)
+        // Phone hosts publish in insertion order. Desktop hosts already return newest first.
+        for (final item
+            in connectedDevices.containsKey('phone')
+                ? filesResp.reversed
+                : filesResp)
           if (item is Map<String, dynamic>) item,
       ];
     }

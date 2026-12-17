@@ -102,7 +102,10 @@ class _Transfers extends StatelessWidget {
               ),
             ),
           ),
-        for (final group in groups.entries) ...[
+        for (final group in [
+          ...groups.entries.where((g) => g.key != 'self'),
+          ...groups.entries.where((g) => g.key == 'self'),
+        ]) ...[
           SliverToBoxAdapter(
             child: _GroupHeader(
               data,

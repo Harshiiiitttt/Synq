@@ -48,6 +48,7 @@ internal fun fileThumbnail(path: String, type: String): Any? {
             val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(path, options)
             options.inJustDecodeBounds = false
+            options.inSampleSize = 1
             while (maxOf(options.outWidth, options.outHeight) / options.inSampleSize > edge) {
                 options.inSampleSize *= 2
             }

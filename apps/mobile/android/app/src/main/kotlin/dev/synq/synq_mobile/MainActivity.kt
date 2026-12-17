@@ -43,6 +43,18 @@ class MainActivity : FlutterActivity() {
                 result.notImplemented()
             }
         }
+        val ui = getSharedPreferences("synq_ui", MODE_PRIVATE)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "synq/theme")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "read" -> result.success(ui.getString("mode", null))
+                    "write" -> {
+                        ui.edit().putString("mode", call.arguments as String).apply()
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "synq/updates")
             .setMethodCallHandler { call, result ->
                 when (call.method) {

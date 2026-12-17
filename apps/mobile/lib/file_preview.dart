@@ -31,8 +31,16 @@ String? _kind(String name) => switch (name.split('.').last.toLowerCase()) {
 class FilePreviews {
   final _sent = <String, Object>{};
 
-  Future<void> remember(File file, String name, String digest) async {
-    final preview = await _read(file, name);
+  Future<Object?>? prepareImage(File file, String name) =>
+      _kind(name) == 'image' ? _read(file, name) : null;
+
+  Future<void> remember(
+    File file,
+    String name,
+    String digest, {
+    Future<Object?>? prepared,
+  }) async {
+    final preview = await (prepared ?? _read(file, name));
     if (preview == null ||
         (preview is Uint8List && preview.length > 512 * 1024)) {
       return;
@@ -102,7 +110,8 @@ class FilePreviews {
         .then((_) => _load(file, local, peer))
         .catchError((Object _) => null);
     _tail = result.then((value) {
-      if (value is Uint8List && value.length > 512 * 1024) {
+      if ((value == null && file['isOwn'] == true) ||
+          (value is Uint8List && value.length > 512 * 1024)) {
         if (_cache[id] == result) _cache.remove(id);
       }
     });
@@ -131,8 +140,16 @@ class FilePreviews {
         file['failed'] == true) {
       return null;
     }
+    return _render(kind, _preview(file, local, peer), thumbnail);
+  }
+
+  Widget? sendingThumbnail(Future<Object?>? pending) =>
+      pending == null ? null : _render('image', pending, true);
+
+  Widget _render(String kind, Future<Object?> future, bool thumbnail) {
     return FutureBuilder<Object?>(
-      future: _preview(file, local, peer),
+      key: ObjectKey(future),
+      future: future,
       builder: (context, snapshot) {
         final fallback = Center(
           child: Icon(

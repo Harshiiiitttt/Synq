@@ -153,6 +153,11 @@ export function DiscoveredList({ devices }: { devices: DiscoveredDevice[] }) {
   );
 }
 
+export function deviceIcon(name: string) {
+  if (/ipad|tablet/i.test(name)) return Tablet;
+  return /android|phone|ios|nothing|pixel|galaxy|^sm-/i.test(name) ? Smartphone : Laptop;
+}
+
 export function DeviceRow({
   device,
   active,
@@ -166,11 +171,7 @@ export function DeviceRow({
   fileCount?: number;
   pulse?: boolean;
 }) {
-  const Icon = /ipad|tablet/i.test(device.name)
-    ? Tablet
-    : /android|phone|ios|nothing|pixel|galaxy|^sm-/i.test(device.name)
-      ? Smartphone
-      : Laptop;
+  const Icon = deviceIcon(device.name);
   const sub = typeof fileCount === "number"
     ? (fileCount === 1 ? "1 file" : `${fileCount} files`)
     : device.role === "host" ? "Host" : "Connected";

@@ -26,20 +26,29 @@ function shortHash(hash: string) {
 function SpeedGraph({ samples }: { samples: number[] }) {
   if (samples.length < 2) return null;
   const max = Math.max(...samples, 1);
-  const path = samples
-    .map((speed, i) => (i ? "L" : "M") + (i * 280) / (samples.length - 1) + " " + (44 - (speed * 38) / max))
-    .join(" ");
+  const points = samples.map((speed, i) => ({
+    x: 4 + i * 102 / (samples.length - 1),
+    y: 36 - speed * 30 / max,
+  }));
+  const peak = points[samples.indexOf(Math.max(...samples))];
+  let path = `M4 ${points[0].y}`;
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1], b = points[i];
+    const mid = (a.x + b.x) / 2;
+    path += ` C${mid} ${a.y} ${mid} ${b.y} ${b.x} ${b.y}`;
+  }
   return (
     <figure className="speed-graph">
-      <svg viewBox="0 0 280 48" preserveAspectRatio="none" aria-hidden="true">
+      <svg viewBox="0 0 110 40" preserveAspectRatio="none" aria-hidden="true">
         <defs>
           <linearGradient id="speed-fade-light" x2="0" y2="1">
             <stop stopColor="#205bea" stopOpacity="0.18" />
             <stop offset="1" stopColor="#205bea" stopOpacity="0" />
           </linearGradient>
         </defs>
-        <path d={path + "V48H0Z"} fill="url(#speed-fade-light)" />
+        <path d={path + "V40H4Z"} fill="url(#speed-fade-light)" />
         <path d={path} fill="none" stroke="var(--accent)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+        <circle cx={peak.x} cy={peak.y} r="3" fill="var(--accent)" />
       </svg>
     </figure>
   );
@@ -51,8 +60,8 @@ function Measurements({ data, bytes, live }: { data: UploadStats; bytes: number;
   return (
     <>
       <div className="rate">
-        <p>{live ? "Upload speed" : "Average speed"}</p>
-        <strong>{rate ? formatBytes(rate) + "/s" : "—"}</strong>
+        <div><p>{live ? "Upload speed" : "Average speed"}</p>
+        <strong>{rate ? formatBytes(rate) + "/s" : "—"}</strong></div>
         <SpeedGraph samples={data.samples} />
       </div>
       <dl className="metrics">
@@ -77,6 +86,7 @@ export function SmartTransfer({ file, item, local, docked, close }: Props) {
   const [remote, setRemote] = useState<UploadStats | "unavailable" | "error">();
   const [retry, setRetry] = useState(0);
   const [copied, setCopied] = useState(false);
+  const [manualCopy, setManualCopy] = useState(false);
   const done = !!file || item?.stage === "sent";
   const id = file?.id ?? item?.id;
 
@@ -122,14 +132,22 @@ export function SmartTransfer({ file, item, local, docked, close }: Props) {
     if (!sha256) return;
     try {
       await navigator.clipboard.writeText(sha256);
+      setManualCopy(false);
       setCopied(true);
-    } catch { /* Clipboard unavailable. */ }
+    } catch {
+      setManualCopy(true);
+    }
   }
 
   const body = (
     <div className="smart-transfer">
       <div className="inspector-head">
-        <h2>Details</h2>
+        <div className="detail-file">
+          <strong dir="auto" title={name}>{name}</strong>
+          <p>
+            {formatBytes(size)} · {done ? (received ? "From " + (file.sender || "another device") : "Sent by you") : item?.stage === "sending" && !live ? "Verifying file" : item?.stage}
+          </p>
+        </div>
         {docked && (
           <button type="button" className="inspector-close" aria-label="Close details" title="Close" onClick={close}>
             <X size={16} />
@@ -137,12 +155,6 @@ export function SmartTransfer({ file, item, local, docked, close }: Props) {
         )}
       </div>
       {done && <FilePreview name={name} size={size} local={local} url={received ? "/api/files/" + id : undefined} />}
-      <div className="detail-file">
-        <strong dir="auto">{name}</strong>
-        <p>
-          {formatBytes(size)} · {done ? (received ? "From " + (file.sender || "another device") : "Sent by you") : item?.stage === "sending" && !live ? "Verifying file" : item?.stage}
-        </p>
-      </div>
       {!done && item && (
         <div className="phase-progress">
           <p>
@@ -186,14 +198,21 @@ export function SmartTransfer({ file, item, local, docked, close }: Props) {
             title={copied ? "Copied" : "Copy full SHA-256"}
             onClick={() => void copyHash()}
           >
-            {copied ? <Check size={14} /> : <Copy size={14} />}
+            {copied ? <Check key="done" size={14} /> : <Copy key="copy" size={14} />}
           </button>
         </div>
       )}
+      {manualCopy && sha256 && (
+        <input readOnly autoFocus aria-label="Full SHA-256" value={sha256}
+          onFocus={event => event.currentTarget.select()} className="text-field" />
+      )}
       {received && (
-        <a className={buttonVariants({ variant: "primary", className: "inspector-download" })} href={"/api/files/" + id} download>
-          <Download size={16} /> Download file
-        </a>
+        <div className="preview-actions">
+          <a className={buttonVariants({ variant: "primary", className: "inspector-download" })}
+            href={"/api/files/" + id} download aria-label={"Download file · " + formatBytes(size)}>
+            <Download size={16} /> Download · {formatBytes(size)}
+          </a>
+        </div>
       )}
     </div>
   );

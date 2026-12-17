@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -6,6 +7,49 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:synq_mobile/file_preview.dart';
 
 void main() {
+  testWidgets(
+    'image thumbnails appear automatically during send and after receipt',
+    (tester) async {
+      const channel = MethodChannel('synq/sharing');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final previews = FilePreviews();
+      final file = File('picker/photo.PNG');
+      final reads = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        reads.add(call.arguments['type'] as String);
+        return base64Decode(
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+        );
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final prepared = previews.prepareImage(file, 'photo.PNG');
+      Future<void> check(Widget? child) async {
+        await tester.pumpWidget(MaterialApp(home: Scaffold(body: child)));
+        await tester.pumpAndSettle();
+        expect(find.byType(Image), findsOneWidget);
+      }
+
+      await check(previews.sendingThumbnail(prepared));
+      await previews.remember(file, 'photo.PNG', 'abc', prepared: prepared);
+      await check(
+        previews.thumbnail(
+          {'id': '1', 'name': 'photo.PNG', 'isOwn': true, 'sha256': 'abc'},
+          null,
+          null,
+        ),
+      );
+      expect(reads, ['image']);
+      await check(
+        previews.thumbnail(
+          {'id': '2', 'name': 'photo.PNG', 'isOwn': false},
+          (_) => file,
+          null,
+        ),
+      );
+      expect(reads, ['image', 'image']);
+    },
+  );
   testWidgets(
     'sender can preview a cached excerpt without fetching their own file',
     (tester) async {

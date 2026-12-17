@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
-  ArrowDown, ArrowUp, CheckCircle2, CircleHelp, Files, Laptop, LockKeyhole,
-  Moon, PanelsTopLeft, Plus, QrCode, Settings, Sun, Wifi, X,
+  ArrowDown, ArrowUp, CheckCircle2, Files,
+  Moon, Send, QrCode, Settings, Sun, X,
 } from "lucide-react";
 import { JoinSession } from "./components/join-session";
 import { Button } from "./components/ui/button";
@@ -34,9 +34,9 @@ const pasteModifier = isMac ? "⌘" : "Ctrl";
 const commandShortcutLabel = isMac ? "⌘K" : "Ctrl K";
 
 function useWideDesktop() {
-  const [wide, setWide] = useState(() => matchMedia("(min-width: 1100px)").matches);
+  const [wide, setWide] = useState(() => matchMedia("(min-width: 841px)").matches);
   useEffect(() => {
-    const mq = matchMedia("(min-width: 1100px)");
+    const mq = matchMedia("(min-width: 841px)");
     const onChange = () => setWide(mq.matches);
     mq.addEventListener("change", onChange);
     return () => mq.removeEventListener("change", onChange);
@@ -45,11 +45,10 @@ function useWideDesktop() {
 }
 
 function App() {
-  const { session, name, rename, connecting, join, pairing, notice, setNotice, files, error, discovered, trustedDevices, revokeTrusted } = useSession();
+  const { session, name, rename, connecting, join, pairing, notice, setNotice, files, error, discovered, refreshDiscovery, trustedDevices, revokeTrusted } = useSession();
   const [panel, setPanel] = useState<Panel | null>(null);
   const [adaptive, setAdaptive] = useState(true);
   const [dragging, setDragging] = useState(0);
-  const [view, setView] = useState<"transfers" | "devices" | "more">();
   const [sender, setSender] = useState<string>();
   const [selectedId, setSelectedId] = useState<string>();
   const [pulsedPeer, setPulsedPeer] = useState<string>();
@@ -62,17 +61,11 @@ function App() {
   const input = useRef<HTMLInputElement>(null);
   const count = error ? 0 : session?.connectedDevices ?? 0;
   const devices = session?.devices ?? [];
-  const status = error ? "Reconnecting" : count === 0 ? "No devices connected"
-    : count === 1 ? "1 device connected" : count + " devices connected";
 
   const prompt = useCallback(() => setPanel("prompt"), []);
   const queue = useTransferQueue(prompt);
   const handoff = useHandoff(queue.items);
-  const previousCount = useRef(count);
-  const activeView = view ?? (count ? "transfers" : "devices");
-
-  function navigate(next: typeof view) {
-    setView(next);
+  function showTransfers() {
     if (matchMedia("(max-width:840px)").matches) window.scrollTo(0, 0);
   }
 
@@ -94,19 +87,16 @@ function App() {
   }, [files, devices]);
 
   useEffect(() => {
-    if (count && !previousCount.current && view === "devices") setView("transfers");
-    previousCount.current = count;
     if (count && panel === "prompt") setPanel(pending.length ? "confirm" : null);
     if (panel === "pair" && devices.some(d => !invitedFrom.current.includes(d.id))) setPanel(null);
     if (panel === "confirm" && !count) setPanel("prompt");
-  }, [count, devices, panel, pending, view]);
+  }, [count, devices, panel, pending]);
 
   const signedIn = !!session;
   useEffect(() => {
     if (!signedIn) {
       setPanel(current => (current === "help" ? current : null));
       setPending([]);
-      setView(undefined);
       setSender(undefined);
       setSelectedId(undefined);
       seenFileIds.current.clear();
@@ -151,7 +141,7 @@ function App() {
     if (!ready()) return;
     queue.enqueue(selected, adaptive);
     setSender(undefined);
-    navigate("transfers");
+    showTransfers();
     requestAnimationFrame(launchPlane);
   }
 
@@ -212,7 +202,6 @@ function App() {
   }, []);
 
   const deviceList = <ul className="device-list">{devices.map(d => <DeviceRow key={d.id} device={d} />)}</ul>;
-  const encrypted = location.protocol === "https:";
 
   return (
     <>
@@ -220,28 +209,32 @@ function App() {
         <div className="shell header-shell">
           <div className="brand-lockup" aria-label="Synq">
             <span className="brand-mark" aria-hidden="true">
-              <img src="/plane.svg" width="16" height="16" alt="" />
+              <Send size={16} />
             </span>
             <span className="brand-wordmark">Synq</span>
           </div>
+          {session && <ConnectionPanel devices={devices} files={files} selected={sender}
+            pulsedPeer={pulsedPeer} onPair={pairAnother}
+            filter={id => {
+              setSender(id === sender ? undefined : id);
+              setSelectedId(undefined);
+              showTransfers();
+            }} />}
           <div className="tools">
             {session && (
               <>
-                <Button variant="ghost" className="device-toggle desktop-hide" aria-label={status} onClick={() => setPanel("devices")}>
-                  <span className={"dot" + (!count ? " idle" : "")} />
-                  <span role="status" className="short-status">{error ? "Offline" : count + (count === 1 ? " device" : " devices")}</span>
-                </Button>
                 <Button className="quick" variant="ghost" aria-label="Quick actions" title="Quick actions" onClick={() => setPanel("commands")}>
-                  <kbd>{commandShortcutLabel}</kbd>
+                  <kbd>{commandShortcutLabel.slice(0, -1).trim()}</kbd><kbd>K</kbd>
                 </Button>
                 <Button size="icon" variant="ghost" aria-label={dark ? "Light mode" : "Dark mode"} title={dark ? "Light mode" : "Dark mode"} onClick={toggle}>
                   {dark ? <Sun /> : <Moon />}
                 </Button>
               </>
             )}
-            <Button size={session ? "icon" : "default"} variant="ghost" title="How to share" aria-label="How to share" onClick={() => setPanel("help")}>
-              <CircleHelp />{!session && "How to share"}
-            </Button>
+            {!session && <Button variant="ghost" onClick={() => setPanel("help")}>How to share</Button>}
+            {!session && <Button size="icon" variant="ghost" aria-label={dark ? "Light mode" : "Dark mode"} onClick={toggle}>
+              {dark ? <Sun /> : <Moon />}
+            </Button>}
             {session && (
               <Button size="icon" variant="ghost" title="Settings" aria-label="Settings" onClick={() => setPanel("settings")}>
                 <Settings />
@@ -258,41 +251,14 @@ function App() {
         </div>
       )}
 
-      <main
-        data-view={activeView}
-        data-inspector={hasSelection && wideDesktop ? "open" : "closed"}
-        className={session ? "workspace" : "join-page"}
-      >
+      <main className={session ? "workspace" : "join-page"}>
         {!session ? (
-          <JoinSession {...{ connecting, join, error, discovered }} />
+          <JoinSession {...{ connecting, join, error, discovered, refreshDiscovery }} />
         ) : (
           <>
-            <div className="rail">
-              <ConnectionPanel
-                selected={sender}
-                files={files}
-                pulsedPeer={pulsedPeer}
-                filter={id => {
-                  setSender(id === sender ? undefined : id);
-                  navigate("transfers");
-                }}
-                devices={devices}
-                count={count}
-                error={error}
-                pairing={pairing}
-                onPair={pairAnother}
-              />
-              <footer className="session-footer" aria-label="Session info">
-                <button type="button" className="session-footer-btn" onClick={() => setPanel("settings")} title="Session settings">
-                  <strong>{name}</strong>
-                  <small>{adaptive ? "Adaptive" : "Fixed"} · {encrypted ? "Encrypted LAN" : "Local LAN"}</small>
-                </button>
-                <span className="session-footer-lock" title={encrypted ? "Encrypted TLS connection" : "Local network only"}>
-                  {encrypted ? <LockKeyhole size={16} /> : <Wifi size={16} />}
-                </span>
-              </footer>
-            </div>
-
+            {!count && <aside className="pairing">
+              {error ? <p>Waiting for the host…</p> : <Pairing {...pairing} />}
+            </aside>}
             <div className="content">
               {error && <p className="error" role="alert">{error}</p>}
               <input
@@ -314,49 +280,20 @@ function App() {
                 selectedId={selectedId}
                 onSelect={setSelectedId}
                 clear={() => setSender(undefined)}
+                inspector={hasSelection && (
+                  <SmartTransfer key={selectedId} docked={wideDesktop}
+                    file={selectedFile} item={selectedItem}
+                    local={selectedId ? queue.localFile(selectedId) : undefined}
+                    close={() => setSelectedId(undefined)} />
+                )}
                 heading={handoff && <Handoff key={handoff.id} item={handoff} />}
                 sendButton={
-                  <Button className="send-files" variant="primary" disabled={!!error} onClick={choose}>
-                    <Plus /> Send files
+                  <Button className="send-files" aria-keyshortcuts={isMac ? "Meta+O" : "Control+O"} variant="primary" disabled={!!error} onClick={choose}>
+                    <Send aria-hidden="true" /> Send files <kbd aria-hidden="true">{pasteModifier} O</kbd>
                   </Button>
                 }
               />
             </div>
-
-            <aside className="inspector" aria-label="File details">
-              {hasSelection && wideDesktop && (
-                <SmartTransfer
-                  key={selectedId}
-                  docked
-                  file={selectedFile}
-                  local={selectedId ? queue.localFile(selectedId) : undefined}
-                  item={selectedItem}
-                  close={() => setSelectedId(undefined)}
-                />
-              )}
-            </aside>
-
-            {hasSelection && !wideDesktop && (
-              <SmartTransfer
-                key={selectedId}
-                file={selectedFile}
-                local={selectedId ? queue.localFile(selectedId) : undefined}
-                item={selectedItem}
-                close={() => setSelectedId(undefined)}
-              />
-            )}
-
-            <nav className="mobile-nav" aria-label="Workspace">
-              <button aria-pressed={activeView === "transfers"} onClick={() => navigate("transfers")}>
-                <Files />Transfers
-              </button>
-              <button className="nav-devices" aria-pressed={activeView === "devices"} onClick={() => navigate("devices")}>
-                <Laptop />Devices ({count})
-              </button>
-              <button aria-pressed={activeView === "more"} onClick={() => navigate("more")}>
-                <PanelsTopLeft />More
-              </button>
-            </nav>
 
             {dragging > 0 && (
               <div className="drag-surface">
@@ -379,7 +316,7 @@ function App() {
                   "Search transfers",
                   () => {
                     closePanel();
-                    navigate("transfers");
+                    showTransfers();
                     requestAnimationFrame(() => document.querySelector<HTMLInputElement>(".search input")?.focus());
                   },
                 ],

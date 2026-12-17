@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:ui' show PathMetric, ImageFilter;
+import 'dart:ui' show ImageFilter;
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -46,6 +47,7 @@ class Dashboard extends StatelessWidget {
     required this.renew,
     required this.open,
     this.error,
+    this.changeTheme,
     this.sending,
     this.fingerprint,
     this.pinRemainingSeconds = 300,
@@ -75,6 +77,7 @@ class Dashboard extends StatelessWidget {
   final String? localName;
   final Map<String, String> connectedDevices;
   final Widget? sending;
+  final ValueChanged<ThemeMode>? changeTheme;
   final String pin;
   final int pinRemainingSeconds;
   final List<String> devices;
@@ -100,28 +103,18 @@ class Dashboard extends StatelessWidget {
     final c = context.colors;
     return Scaffold(
       extendBody: true,
-      backgroundColor: c.app,
-      body: SafeArea(
-        bottom: false,
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 680),
-            child: address != null
-                ? _Workspace(key: ValueKey(address), data: this)
-                : Column(
-                    children: [
-                      _Header(data: this),
-                      Expanded(
-                        child: SafeArea(
-                          top: false,
-                          child: _Welcome(data: this),
-                        ),
-                      ),
-                    ],
-                  ),
-          ),
-        ),
-      ),
+      backgroundColor: address == null ? c.radar : c.app,
+      body: address == null
+          ? _Welcome(data: this)
+          : SafeArea(
+              bottom: false,
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 680),
+                  child: _Workspace(key: ValueKey(address), data: this),
+                ),
+              ),
+            ),
     );
   }
 
@@ -131,6 +124,11 @@ class Dashboard extends StatelessWidget {
     icon: Icon(Icons.settings_outlined, size: 20, color: context.colors.muted),
     onSelected: (action) {
       switch (action) {
+        case 'theme':
+          HapticFeedback.lightImpact();
+          changeTheme?.call(
+            context.colors.dark ? ThemeMode.light : ThemeMode.dark,
+          );
         case 'trusted':
           openTrusted?.call();
         case 'verify':
@@ -142,6 +140,11 @@ class Dashboard extends StatelessWidget {
       }
     },
     itemBuilder: (_) => [
+      if (address != null && changeTheme != null)
+        PopupMenuItem(
+          value: 'theme',
+          child: Text(context.colors.dark ? 'Light mode' : 'Dark mode'),
+        ),
       if (openTrusted != null)
         const PopupMenuItem(value: 'trusted', child: Text('Trusted devices')),
       if (fingerprint != null)
@@ -230,7 +233,7 @@ class Dashboard extends StatelessWidget {
 }
 
 class _FadeSlideIn extends StatelessWidget {
-  const _FadeSlideIn({super.key, required this.child});
+  const _FadeSlideIn({required this.child});
 
   final Widget child;
 
@@ -264,7 +267,7 @@ class _Header extends StatelessWidget {
     final c = context.colors;
     final n = data.devices.length;
     return SizedBox(
-      height: 56,
+      height: devices == null ? 48 : 56,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16),
         child: Row(
@@ -292,8 +295,11 @@ class _Header extends StatelessWidget {
                   child: Text(
                     'Synq',
                     style: c
-                        .text(19, weight: FontWeight.w700)
-                        .copyWith(letterSpacing: -.4),
+                        .text(
+                          devices == null ? 18 : 19,
+                          weight: FontWeight.w700,
+                        )
+                        .copyWith(letterSpacing: -.3),
                   ),
                 ),
               ),
@@ -328,13 +334,34 @@ class _Header extends StatelessWidget {
                   ),
                 ),
               )
-            else if (data.openUpdate != null && data.updateVersion != null)
-              IconButton(
-                tooltip: 'Update available · ${data.updateVersion}',
-                onPressed: data.openUpdate,
-                icon: Icon(Icons.system_update_alt, color: c.accent),
+            else if (data.changeTheme != null)
+              SizedBox.square(
+                dimension: 36,
+                child: IconButton(
+                  padding: EdgeInsets.zero,
+                  tooltip: c.dark ? 'Light mode' : 'Dark mode',
+                  onPressed: () {
+                    HapticFeedback.lightImpact();
+                    data.changeTheme!(
+                      c.dark ? ThemeMode.light : ThemeMode.dark,
+                    );
+                  },
+                  icon: AnimatedSwitcher(
+                    duration: motion(context, 200),
+                    transitionBuilder: (child, a) =>
+                        ScaleTransition(scale: a, child: child),
+                    child: Icon(
+                      c.dark
+                          ? Icons.light_mode_outlined
+                          : Icons.dark_mode_outlined,
+                      key: ValueKey(c.dark),
+                      color: c.muted,
+                      size: 20,
+                    ),
+                  ),
+                ),
               ),
-            const SizedBox(width: 8),
+            const SizedBox(width: 4),
             SizedBox.square(dimension: 36, child: data._options(context)),
           ],
         ),

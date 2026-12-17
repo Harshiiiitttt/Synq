@@ -287,3 +287,48 @@ test("manual pause resumes from the host checkpoint", async ({ page }) => {
   await expect(page.locator(".sent")).toHaveCount(1);
   expect(offsets).toEqual([0,mib,mib]);
 });
+
+test("join radar refreshes, fits small screens and accepts pasted links and codes", async ({ page }) => {
+  let hosts = [];
+  await page.route("**/api/**", route => {
+    const path = new URL(route.request().url()).pathname;
+    return route.fulfill({ status: path === "/api/session" ? 401 : 200,
+      json: path === "/api/discovery" ? hosts : [] });
+  });
+  await page.goto("http://127.0.0.1:4173");
+  const input = page.locator("#invite");
+  await expect(input).toBeEditable();
+  for (const count of [0, 2]) {
+    if (count) {
+      hosts = [
+        {id:"a", name:"Work PC", platform:"windows", origin:"https://192.168.1.24"},
+        {id:"b", name:"Pixel 9 Pro", platform:"android", origin:"https://192.168.1.41"},
+      ];
+      await page.getByRole("button", { name:"Refresh nearby devices" }).click();
+    }
+    await expect(page.locator(".radar-peer")).toHaveCount(count);
+    await expect(page.getByRole("link", {name:"Connect"})).toHaveCount(count);
+    for (const width of [1440, 1024, 320]) {
+      await page.setViewportSize({width, height:width === 320 ? 680 : 900});
+      for (const mode of ["Dark mode", "Light mode"]) {
+        await page.getByRole("button", {name:mode}).click();
+        await expect(page.locator("html")).toHaveClass(mode === "Dark mode" ? "dark" : "");
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+        await expect(input).toBeVisible();
+        if (process.env.SYNQ_SHOTS) {
+          await page.waitForTimeout(300);
+          await page.screenshot({path:"../../.venv/join-" + [count,width,mode.split(" ")[0]].join("-") + ".png",fullPage:true});
+        }
+      }
+    }
+  }
+  const paste = text => input.evaluate((field, value) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", value);
+    field.dispatchEvent(new ClipboardEvent("paste", { bubbles:true, cancelable:true, clipboardData }));
+  }, text);
+  await paste("https://192.168.1.24/?pair=test");
+  await expect(page.getByLabel("Paste the link")).toHaveValue("https://192.168.1.24/?pair=test");
+  await paste("001 234");
+  await expect(page.getByLabel("6-digit code")).toHaveValue("001234");
+});

@@ -1,67 +1,39 @@
-import { useCallback, useRef } from "react";
-import { Plus } from "lucide-react";
+import { deviceIcon } from "./session-tools";
+import { QrCode } from "lucide-react";
 import type { ConnectedDevice, SharedFile } from "../api";
-import type { useSession } from "../use-session";
-import { Pairing } from "./pairing";
-import { DeviceRow } from "./session-tools";
-import { Button } from "./ui/button";
-import "./connection-panel.css";
 
 type Props = {
   devices: ConnectedDevice[];
   files: SharedFile[];
   pulsedPeer?: string;
-  count: number;
-  error: string;
-  pairing: ReturnType<typeof useSession>["pairing"];
   selected?: string;
-  filter: (id: string) => void;
+  filter: (id?: string) => void;
   onPair: () => void;
 };
 
-export function ConnectionPanel({ devices, files, pulsedPeer, count, error, pairing, onPair, selected, filter }: Props) {
-  const inviteHeight = useRef(0);
-  const connected = count > 0;
-  const transition = useCallback((panel: HTMLElement | null) => {
-    if (!panel) return;
-    if (!connected) return () => { inviteHeight.current = panel.offsetHeight; };
-    const from = inviteHeight.current;
-    if (!from || !panel.animate || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const to = panel.offsetHeight;
-    if (from > to) {
-      panel.animate({ height: [from + "px", to + "px"] }, {
-        duration: 360, easing: "cubic-bezier(.2,.8,.2,1)",
-      });
-    }
-  }, [connected]);
-
-  if (!connected) return (
-    <aside key="invite" className="pairing" ref={transition}>
-      {error ? <p>Waiting for the host…</p> : <Pairing {...pairing} />}
-    </aside>
-  );
-
+export function ConnectionPanel({ devices, files, pulsedPeer, onPair, selected, filter }: Props) {
   return (
-    <aside key="devices" className="connections" ref={transition}>
-      <h2>Connected devices <span>{count}</span></h2>
-      <ul className="device-list">
+    <nav className="connections" aria-label="Connected devices">
+      <button className="nav-devices" aria-pressed={!selected} onClick={() => filter()}>
+        All <span>({files.length})</span>
+      </button>
+      <ul>
         {devices.map(device => {
-          const fileCount = files.filter(f => !f.isOwn && (f.senderId ? f.senderId === device.id : f.sender === device.name)).length;
+          const Icon = deviceIcon(device.name);
+          const count = files.filter(f => !f.isOwn &&
+            (f.senderId ? f.senderId === device.id : f.sender === device.name)).length;
           return (
-            <DeviceRow
-              key={device.id}
-              device={device}
-              fileCount={fileCount}
-              active={selected === device.id}
-              pulse={pulsedPeer === device.id}
-              filter={() => filter(device.id)}
-            />
+            <li className="row" key={device.id}>
+              <button aria-label={"Filter files from " + device.name} title={device.name}
+                aria-pressed={selected === device.id} onClick={() => filter(device.id)}>
+                <Icon size={15} aria-hidden="true" className={pulsedPeer === device.id ? "pulse" : undefined} />
+                <strong>{device.name}</strong><span className="peer-count">{count}</span>
+              </button>
+            </li>
           );
         })}
       </ul>
-      <Button className="pair-another" variant="outline" onClick={onPair}>
-        <Plus size={16} /> Pair device
-      </Button>
-    </aside>
+      <button className="pair-another" aria-label="Pair QR" onClick={onPair}><QrCode size={15} /> Pair</button>
+    </nav>
   );
 }

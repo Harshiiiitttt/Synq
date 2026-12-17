@@ -19,6 +19,13 @@ class SynqColors {
   const SynqColors(this.brightness);
   final Brightness brightness;
   bool get dark => brightness == Brightness.dark;
+  Color get radar => dark ? const Color(0xff0c111b) : const Color(0xfff4f7fc);
+  Color get ring => dark ? const Color(0xff1c263b) : const Color(0xffdce4f2);
+  Color get sheet => dark ? const Color(0xff121824) : app;
+  Color get chip => dark ? const Color(0xff161e2e) : app;
+  Color get chipBorder => dark ? const Color(0xff243047) : border;
+  Color get secondary => dark ? const Color(0xff1b2436) : subtle;
+  Color get secondaryBorder => dark ? const Color(0xff26324a) : border;
   Color get app => dark ? const Color(0xff10151e) : Colors.white;
   Color get subtle => dark ? const Color(0xff18202e) : const Color(0xfff3f5f9);
   Color get active => dark ? const Color(0xff131d33) : const Color(0xfff5f8ff);

@@ -105,9 +105,11 @@ void main() {
         ),
       ),
     );
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 400));
     await tester.drag(find.byType(CustomScrollView), const Offset(0, 350));
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump(const Duration(milliseconds: 400));
     expect(refreshed, isTrue);
     await tester.tap(find.text('Scan QR'));
     expect(scanned, isTrue);
@@ -205,15 +207,19 @@ void main() {
               ),
             ),
           );
-          await tester.pumpAndSettle();
+          if (origin == null) {
+            await tester.pump(const Duration(milliseconds: 400));
+          } else {
+            await tester.pumpAndSettle();
+          }
           expect(tester.takeException(), isNull);
         }
 
         await render(null, false);
         expect(find.text('Start sharing'), findsOneWidget);
-        await tester.ensureVisible(find.text('Code or link'));
-        await tester.pumpAndSettle();
-        expect(find.text('Code or link').hitTestable(), findsOneWidget);
+        await tester.ensureVisible(find.text('Enter code'));
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(find.text('Enter code').hitTestable(), findsOneWidget);
         await render(address, false);
         expect(find.text('048 239'), findsOneWidget);
         await render(address, true);
@@ -343,9 +349,13 @@ void main() {
         ),
       );
       expect(find.text('Scan QR'), findsOneWidget);
-      expect(find.text('Nearby sessions'), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(find.text('1 nearby on Wi-Fi · Tap to connect'), findsOneWidget);
       expect(find.text('Office Laptop'), findsOneWidget);
-      expect(find.text('Trusted · Tap to reconnect'), findsOneWidget);
+      expect(
+        find.bySemanticsLabel(RegExp('Trusted · Tap to reconnect')),
+        findsOneWidget,
+      );
 
       await tester.pumpWidget(
         MaterialApp(

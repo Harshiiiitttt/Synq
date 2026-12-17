@@ -193,6 +193,7 @@ class SendProgress extends StatelessWidget {
   const SendProgress({
     super.key,
     required this.names,
+    this.thumbnail,
     required this.index,
     required this.fraction,
     this.preparing = false,
@@ -202,6 +203,7 @@ class SendProgress extends StatelessWidget {
     this.bytesPerSec = 0,
     this.remainingSeconds,
   });
+  final Widget? thumbnail;
   final List<String> names;
   final int index;
   final double fraction;
@@ -223,6 +225,7 @@ class SendProgress extends StatelessWidget {
     return TransferCard(
       key: ValueKey((index, preparing)),
       name: names[index],
+      thumbnail: thumbnail,
       progress: fraction,
       running: !paused && !preparing && fraction > 0 && fraction < 1,
       info: Column(
@@ -274,12 +277,14 @@ class TransferCard extends StatelessWidget {
     required this.name,
     required this.progress,
     required this.info,
+    this.thumbnail,
     this.actions = const [],
     this.running = false,
   });
   final String name;
   final double progress;
   final Widget info;
+  final Widget? thumbnail;
   final List<Widget> actions;
   final bool running;
   @override
@@ -296,6 +301,11 @@ class TransferCard extends StatelessWidget {
       child: Row(
         spacing: 12,
         children: [
+          if (thumbnail != null)
+            ClipRRect(
+              borderRadius: BorderRadius.circular(10),
+              child: SizedBox.square(dimension: 46, child: thumbnail),
+            ),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,

@@ -19,6 +19,7 @@ import 'send_queue.dart';
 import 'smart_transfer.dart';
 import 'trust_store.dart';
 
+const _themeChannel = MethodChannel('synq/theme');
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   if (Platform.isAndroid) {
@@ -39,15 +40,38 @@ Future<void> main() async {
       return result;
     };
   }
-  runApp(const SynqApp());
+  final saved = Platform.isAndroid
+      ? await _themeChannel.invokeMethod<String>('read')
+      : null;
+  runApp(
+    SynqApp(
+      initial:
+          ThemeMode.values.where((m) => m.name == saved).firstOrNull ??
+          ThemeMode.system,
+    ),
+  );
 }
 
-class SynqApp extends StatelessWidget {
-  const SynqApp({super.key});
+class SynqApp extends StatefulWidget {
+  const SynqApp({super.key, this.initial = ThemeMode.system});
+  final ThemeMode initial;
+  @override
+  State<SynqApp> createState() => _SynqAppState();
+}
+
+class _SynqAppState extends State<SynqApp> {
+  late ThemeMode mode = widget.initial;
+  void change(ThemeMode next) {
+    setState(() => mode = next);
+    if (Platform.isAndroid) {
+      unawaited(_themeChannel.invokeMethod<void>('write', next.name));
+    }
+  }
 
   @override
   Widget build(BuildContext context) => MaterialApp(
     title: 'Synq',
+    themeMode: mode,
     debugShowCheckedModeBanner: false,
     theme: const SynqColors(Brightness.light).theme,
     darkTheme: const SynqColors(Brightness.dark).theme,
@@ -55,7 +79,7 @@ class SynqApp extends StatelessWidget {
       value: context.colors.system,
       child: child!,
     ),
-    home: const PhoneSession(),
+    home: PhoneSession(changeTheme: change),
   );
 }
 
@@ -68,7 +92,8 @@ bool privateAddress(InternetAddress address) {
 }
 
 class PhoneSession extends StatefulWidget {
-  const PhoneSession({super.key});
+  const PhoneSession({super.key, this.changeTheme});
+  final ValueChanged<ThemeMode>? changeTheme;
   @override
   State<PhoneSession> createState() => _PhoneSessionState();
 }
@@ -105,6 +130,7 @@ class _PhoneSessionState extends State<PhoneSession> {
   bool preparing = true;
   double sendBytesPerSec = 0;
   int? sendRemainingSeconds;
+  Future<Object?>? sendingImage;
   List<String> queue = [];
   int current = 0;
   bool cancelled = false;
@@ -941,6 +967,9 @@ class _PhoneSessionState extends State<PhoneSession> {
         if (!mounted || cancelled) break;
         setState(() {
           current = index;
+          sendingImage = item.path == null
+              ? null
+              : previews.prepareImage(File(item.path!), item.name);
           preparing = true;
           progress = 0;
           sendBytesPerSec = 0;
@@ -998,7 +1027,12 @@ class _PhoneSessionState extends State<PhoneSession> {
               cancelled: () => cancelled || !mounted,
             );
             if (mounted && peer == client) {
-              await previews.remember(file, item.name, digest);
+              await previews.remember(
+                file,
+                item.name,
+                digest,
+                prepared: sendingImage,
+              );
               await peer.refresh();
             }
           }
@@ -1051,6 +1085,7 @@ class _PhoneSessionState extends State<PhoneSession> {
           progress = 0;
           sendBytesPerSec = 0;
           sendRemainingSeconds = null;
+          sendingImage = null;
           queue = [];
         });
       }
@@ -1219,6 +1254,7 @@ class _PhoneSessionState extends State<PhoneSession> {
         if (!didPop) stop();
       },
       child: Dashboard(
+        changeTheme: widget.changeTheme,
         address: server?.origin ?? peer?.origin,
         pin: server?.pin ?? '',
         pinRemainingSeconds: server?.pinRemainingSeconds ?? 0,
@@ -1231,7 +1267,7 @@ class _PhoneSessionState extends State<PhoneSession> {
             server?.connectedGuests ?? peer?.connectedDevices ?? const {},
         devices: server?.devices ?? peer?.devices ?? [],
         files: server != null
-            ? [...server.incoming, ...server.files]
+            ? [...server.incoming, ...server.files.reversed]
             : [...?peer?.files],
         busy: busy,
         fingerprint: server?.fingerprint,
@@ -1249,6 +1285,7 @@ class _PhoneSessionState extends State<PhoneSession> {
             ? null
             : SendProgress(
                 names: queue,
+                thumbnail: previews.sendingThumbnail(sendingImage),
                 index: current,
                 fraction: progress,
                 preparing: preparing,
