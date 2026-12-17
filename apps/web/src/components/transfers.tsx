@@ -1,13 +1,15 @@
-import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import {
-  Check, ChevronRight, Download, File, FileArchive, FileAudio, FileImage,
-  FileText, CirclePlay, LayoutGrid, List, Pause, Play, Search, X,
+  ArrowUpRight, Check, ChevronRight, Download, File, FileArchive, FileAudio, FileImage,
+  FileText, CirclePlay, LayoutGrid, List, Pause, Play, Search, ShieldCheck, Upload, X,
 } from "lucide-react";
 import type { ConnectedDevice, SharedFile } from "../api";
-import { progressBytes, type useTransferQueue } from "../use-transfer-queue";
+import { progressBytes, type QueueItem, type useTransferQueue } from "../use-transfer-queue";
 import { Button, buttonVariants } from "./ui/button";
 import { Modal } from "./session-tools";
-import { formatBytes } from "./smart-transfer";
+import { formatBytes, shortHash } from "./smart-transfer";
+import { FilePreview } from "./file-preview";
+import { TransferCanvas } from "./transfer-canvas";
 
 const IMAGE_THUMB_RE = /\.(png|webp|gif|avif|jpe?g|svg|bmp|heic|heif|ico)$/i;
 const MAX_THUMB_BYTES = 15 * 1024 * 1024;
@@ -131,8 +133,17 @@ function QueueList({ queue, open }: { queue: Queue; open: (id: string) => void }
 }
 
 const tabs = ["All", "Sent", "Received"] as const;
-type RowFile = Pick<SharedFile, "id" | "name" | "size" | "sender" | "senderId" | "isOwn">;
+type RowFile = Pick<SharedFile, "id" | "name" | "size" | "sender" | "senderId" | "isOwn"> & { sha256?: string };
 type Group = { label: string; rows: RowFile[] };
+
+function canInlinePreview(name: string) {
+  return /\.(mp4|m4v|mov|mkv|webm|avi|ogv|3gp|png|apng|jpe?g|jfif|webp|bmp|gif|avif|svg|ico|heic|heif|tiff?|jxl|pdf|doc[xm]?)$/i.test(name);
+}
+
+function fileExtensionLabel(name: string) {
+  const dot = name.lastIndexOf(".");
+  return dot > 0 && dot < name.length - 1 ? name.slice(dot + 1).toUpperCase() : "FILE";
+}
 
 export function Transfers({
   files,
@@ -146,6 +157,7 @@ export function Transfers({
   clear,
   selectedId,
   onSelect,
+  onChoose,
 }: {
   heading: ReactNode;
   inspector: ReactNode;
@@ -158,6 +170,7 @@ export function Transfers({
   name: string;
   selectedId?: string;
   onSelect: (id: string | undefined) => void;
+  onChoose?: () => void;
 }) {
   const [tab, setTab] = useState<(typeof tabs)[number]>("All");
   const [viewMode, setViewMode] = useState<"grid" | "list">(() => {
@@ -168,12 +181,17 @@ export function Transfers({
   const [menu, context] = useState<RowFile>();
   const [checked, mark] = useState<string[]>([]);
   const [anchor, setAnchor] = useState<string>();
+  const [completingItem, setCompletingItem] = useState<QueueItem>();
+  const [landedIds, setLandedIds] = useState<string[]>([]);
+  const canvasActiveRef = useRef(false);
+  const completedCanvasIdRef = useRef<string | undefined>(undefined);
 
   function changeViewMode(next: "grid" | "list") {
     setViewMode(next);
     try { localStorage.setItem("synq.view", next); } catch { /* Private mode. */ }
   }
 
+  const activeQueue = queue.items.filter(item => item.stage !== "sent" && item.stage !== "cancelled");
   const query = search.trim().toLowerCase();
   const unpublished = queue.items.filter(item => item.stage === "sent" && !files.some(f => f.id === item.id));
   const recent = tab === "Received" ? [] : unpublished.map(item => ({ ...item, isOwn: true, sender: undefined }));
@@ -194,11 +212,70 @@ export function Transfers({
     (sender ? key === "peer:" + sender : tab === "All" || (tab === "Sent") === (key === "self")) &&
     group.rows.length > 0,
   );
+  const totalVisible = visible.reduce((sum, [, group]) => sum + group.rows.length, 0);
+
+  // Show dedicated Active Transfer Canvas when sending with an empty gallery (and no active filter).
+  const galleryWasEmpty = files.length === 0 && unpublished.length === 0;
+  const unfiltered = !query && !sender && tab !== "Received";
+  const inCanvasNow = unfiltered && activeQueue.length > 0 && (galleryWasEmpty || canvasActiveRef.current);
+
+  useEffect(() => {
+    if (inCanvasNow) {
+      canvasActiveRef.current = true;
+      setCompletingItem(undefined);
+      return;
+    }
+    if (!canvasActiveRef.current) return;
+    canvasActiveRef.current = false;
+
+    const lastSent = [...queue.items].reverse().find(item => item.stage === "sent");
+    if (!lastSent || completedCanvasIdRef.current === lastSent.id) return;
+    completedCanvasIdRef.current = lastSent.id;
+
+    const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reducedMotion) {
+      setLandedIds(prev => (prev.includes(lastSent.id) ? prev : [...prev, lastSent.id]));
+      return;
+    }
+
+    setCompletingItem(lastSent);
+    const finishTimer = window.setTimeout(() => {
+      setCompletingItem(undefined);
+      setLandedIds(prev => (prev.includes(lastSent.id) ? prev : [...prev, lastSent.id]));
+    }, 620);
+    return () => window.clearTimeout(finishTimer);
+  }, [inCanvasNow, queue.items]);
+
+  useEffect(() => {
+    if (!landedIds.length) return;
+    const timer = window.setTimeout(() => setLandedIds([]), 1200);
+    return () => window.clearTimeout(timer);
+  }, [landedIds]);
+
+  const showTransferCanvas = inCanvasNow || !!completingItem;
+  const density =
+    totalVisible === 1 ? "single"
+      : totalVisible <= 3 ? "few"
+        : totalVisible <= 8 ? "comfortable"
+          : "compact";
+
   const receivable = visible
     .filter(([key]) => key !== "self")
     .flatMap(([, group]) => group.rows);
   const chosen = receivable.filter(f => checked.includes(f.id));
   const chosenSize = chosen.reduce((total, f) => total + f.size, 0);
+
+  // Prune any checked IDs that no longer exist in the session files.
+  useEffect(() => {
+    setCheckedIfStale();
+    function setCheckedIfStale() {
+      const validIds = new Set(files.map(f => f.id));
+      mark(prev => {
+        const next = prev.filter(id => validIds.has(id));
+        return next.length === prev.length ? prev : next;
+      });
+    }
+  }, [files]);
 
   function toggle(file: RowFile, range = false) {
     const start = receivable.findIndex(f => f.id === anchor);
@@ -244,7 +321,8 @@ export function Transfers({
     }
   }
 
-  const showEmpty = !visible.length && !queue.items.some(item => !["sent", "cancelled"].includes(item.stage));
+  const showEmpty = !showTransferCanvas && !visible.length && !activeQueue.length;
+  const interactiveDrop = showEmpty && !query && !sender && tab !== "Received" && !!onChoose;
 
   return (
     <section className="transfers">
@@ -293,19 +371,41 @@ export function Transfers({
             placeholder="Search files…"
           />
         </label>
-        <QueueList queue={queue} open={onSelect} />
+        {!showTransferCanvas && <QueueList queue={queue} open={onSelect} />}
         {sendButton}
       </div>
-      <div className="gallery-layout">
-        <div className="gallery">
+      <div className="gallery-layout" data-inspector-open={!!inspector || undefined}>
+        <div className="gallery" data-density={showTransferCanvas || showEmpty ? "empty" : density}>
           {sender && !devices.some(device => device.id === sender) && (
             <button className="clear-filter" onClick={clear}>
               From {visible[0]?.[1].label.slice(5) ?? "disconnected device"} <X size={14} />
             </button>
           )}
 
-          {showEmpty ? (
-            <div className="empty-list">
+          {showTransferCanvas ? (
+            <TransferCanvas
+              items={activeQueue}
+              completedItem={completingItem}
+              selfName={name}
+              devices={devices}
+              onPause={queue.pause}
+              onResume={queue.resume}
+              onCancel={id => void queue.cancel(id)}
+              onOpenDetails={onSelect}
+            />
+          ) : showEmpty ? (
+            <div
+              className={`empty-list${interactiveDrop ? " empty-dropzone" : ""}`}
+              onClick={interactiveDrop ? () => onChoose?.() : undefined}
+              role={interactiveDrop ? "button" : undefined}
+              tabIndex={interactiveDrop ? 0 : undefined}
+              onKeyDown={interactiveDrop ? e => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  onChoose?.();
+                }
+              } : undefined}
+            >
               <div className="idle-plane" aria-hidden="true">
                 <svg viewBox="0 0 140 70">
                   <path fill="none" stroke="currentColor" strokeDasharray="4 6" d="M1 62Q55 36 52 52T31 48Q31 21 98 29" />
@@ -324,12 +424,18 @@ export function Transfers({
                       ? "Choose files to share with connected devices."
                       : "Files from other devices will appear here."}
               </p>
+              {interactiveDrop && (
+                <span className="dropzone-cta">
+                  <Upload size={14} aria-hidden="true" /> Drop files or click to browse
+                </span>
+              )}
               {!query && !sender && tab === "All" && <small>Up to 8 GiB per file</small>}
             </div>
           ) : (
             visible.map(([key, group]) => {
               const isOwnGroup = key === "self";
               const allGroupSelected = !isOwnGroup && group.rows.every(r => checked.includes(r.id));
+              const isFeaturedSingle = viewMode === "grid" && density === "single" && !inspector;
               return (
                 <details className="sender-group" key={key} open>
                   <summary>
@@ -362,10 +468,18 @@ export function Transfers({
                     )}
                   </summary>
 
-                  <ul className={`files ${viewMode === "grid" ? "grid-view" : "list-view"}`} key={viewMode}>
+                  <ul
+                    className={`files ${viewMode === "grid" ? "grid-view" : "list-view"}`}
+                    data-density={viewMode === "grid" ? density : undefined}
+                    data-featured={isFeaturedSingle || undefined}
+                    key={viewMode}
+                  >
                     {group.rows.map((file, index) => {
                       const isChecked = checked.includes(file.id);
                       const isInspected = selectedId === file.id;
+                      const justLanded = landedIds.includes(file.id);
+                      const localFile = queue.localFile(file.id);
+                      const showFeaturedPreview = isFeaturedSingle && canInlinePreview(file.name) && (localFile || !file.isOwn);
                       return (
                         <li
                           className="row"
@@ -374,6 +488,7 @@ export function Transfers({
                           data-direction={file.isOwn ? "out" : "in"}
                           data-selected={isChecked}
                           data-inspected={isInspected || undefined}
+                          data-landed={justLanded || undefined}
                           onContextMenu={e => {
                             if (!(e.target as HTMLElement).closest("a")) {
                               e.preventDefault();
@@ -420,10 +535,48 @@ export function Transfers({
                               next?.focus();
                             }}
                           >
-                            {viewMode === "grid" ? (
+                            {isFeaturedSingle ? (
+                              <span className="featured-card">
+                                <span className="featured-preview">
+                                  {showFeaturedPreview ? (
+                                    <FilePreview
+                                      name={file.name}
+                                      size={file.size}
+                                      local={localFile}
+                                      url={!file.isOwn ? "/api/files/" + file.id : undefined}
+                                    />
+                                  ) : (
+                                    <span className="card-media">
+                                      <FileThumb file={file} local={localFile} size={30} />
+                                    </span>
+                                  )}
+                                </span>
+                                <span className="featured-meta">
+                                  <span className="featured-badges">
+                                    <span className="featured-ext">{fileExtensionLabel(file.name)}</span>
+                                    {file.isOwn ? (
+                                      <span className="sent sent-inline"><Check size={13} /> Sent</span>
+                                    ) : (
+                                      <span className="featured-sender">From {file.sender || "another device"}</span>
+                                    )}
+                                  </span>
+                                  <strong dir="auto" className="featured-name">{file.name}</strong>
+                                  <small className="featured-size">{formatBytes(file.size)}</small>
+                                  {file.sha256 && (
+                                    <span className="featured-hash">
+                                      <ShieldCheck size={14} aria-hidden="true" />
+                                      SHA-256 verified · {shortHash(file.sha256)}
+                                    </span>
+                                  )}
+                                  <span className="featured-cta">
+                                    View transfer details <ArrowUpRight size={14} aria-hidden="true" />
+                                  </span>
+                                </span>
+                              </span>
+                            ) : viewMode === "grid" ? (
                               <>
                                 <span className="card-media">
-                                  <FileThumb file={file} local={queue.localFile(file.id)} size={30} />
+                                  <FileThumb file={file} local={localFile} size={30} />
                                 </span>
                                 {file.isOwn && (
                                   <span className="sent sent-pill"><Check size={12} /> Sent</span>
@@ -435,7 +588,7 @@ export function Transfers({
                               </>
                             ) : (
                               <>
-                                <FileThumb file={file} local={queue.localFile(file.id)} size={19} />
+                                <FileThumb file={file} local={localFile} size={19} />
                                 <span className="file-info">
                                   <strong dir="auto">{file.name}</strong>
                                   <small>{formatBytes(file.size)}</small>
@@ -447,13 +600,16 @@ export function Transfers({
                           </button>
                           {!file.isOwn && (
                             <a
-                              className={buttonVariants({ variant: "secondary", className: "download" })}
+                              className={buttonVariants({
+                                variant: isFeaturedSingle ? "primary" : "secondary",
+                                className: isFeaturedSingle ? "download featured-download" : "download",
+                              })}
                               aria-label={"Download " + file.name}
                               title="Download"
                               href={"/api/files/" + file.id}
                               download
                             >
-                              <Download size={15} /><span>Save</span>
+                              <Download size={15} /><span>{isFeaturedSingle ? `Download · ${formatBytes(file.size)}` : "Save"}</span>
                             </a>
                           )}
                         </li>

@@ -167,11 +167,11 @@ progress::-webkit-progress-value { background: var(--blue); }
 .sender-group { margin-top: 16px; }
 .sender-group summary {
   display: flex; align-items: center; gap: 10px; cursor: pointer;
-  background: #f4f7fc; border-radius: 11px; padding: 10px 14px;
+  background: var(--bg-subtle, #f4f7fc); border-radius: 11px; padding: 10px 14px;
   font-size: .95rem; letter-spacing: -.015em; list-style: none;
 }
 .sender-group summary::-webkit-details-marker { display: none; }
-.sender-group summary:hover { background: #edf3fd; }
+.sender-group summary:hover { background: var(--soft, #edf3fd); }
 .sender-group summary strong { overflow-wrap: anywhere; }
 .sender-group summary small { font-size: .85rem; font-weight: 480; }
 .sender-group summary > svg { margin-left: auto; color: var(--muted); }

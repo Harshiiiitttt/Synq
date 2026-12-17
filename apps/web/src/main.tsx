@@ -279,11 +279,15 @@ function App() {
                 sender={sender}
                 selectedId={selectedId}
                 onSelect={setSelectedId}
+                onChoose={error ? undefined : choose}
                 clear={() => setSender(undefined)}
                 inspector={hasSelection && (
                   <SmartTransfer key={selectedId} docked={wideDesktop}
                     file={selectedFile} item={selectedItem}
                     local={selectedId ? queue.localFile(selectedId) : undefined}
+                    onPause={queue.pause}
+                    onResume={queue.resume}
+                    onCancel={id => void queue.cancel(id)}
                     close={() => setSelectedId(undefined)} />
                 )}
                 heading={handoff && <Handoff key={handoff.id} item={handoff} />}
