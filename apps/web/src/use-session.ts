@@ -12,6 +12,7 @@ import {
   type TrustedDevice,
   type TrustGrant,
 } from "./api";
+import { trackEvent } from "./telemetry";
 
 type Status = {
   role: Role;
@@ -126,14 +127,24 @@ export function useSession() {
   const peers = useRef<ConnectedDevice[]>([]);
   const role = session?.role;
 
-  const connect = useCallback(async (code: string | null) => {
+  const connect = useCallback(async (code: string | null, explicitMethod?: "pin" | "qr" | "manual") => {
     setConnecting(true);
     setError("");
+    const started = performance.now();
+    const pairMethod = explicitMethod ?? (code ? (/^\d{6}$/.test(code) ? "pin" : "qr") : "trusted");
+    if (code) trackEvent("pair_attempt", { method: pairMethod });
     try {
       let status: Status;
       if (code) {
         status = await request<Status>("/api/pair", "POST", { code, trust: true, name: await deviceName() });
         if (status.trust) saveTrustGrant(status.trust);
+        if (status.role === "guest") {
+          trackEvent("pair_result", {
+            method: pairMethod,
+            success: true,
+            duration_ms: Math.round(performance.now() - started),
+          });
+        }
       } else {
         try {
           status = await request<Status>("/api/session");
@@ -143,6 +154,7 @@ export function useSession() {
           const info = await request<HostInfo>("/api/info").catch(() => null);
           const stored = info?.hostId ? readTrustStore()[info.hostId] : undefined;
           if (!stored) throw err;
+          trackEvent("pair_attempt", { method: "trusted" });
           try {
             status = await request<Status>("/api/pair/trusted", "POST", {
               name: await deviceName(),
@@ -150,7 +162,18 @@ export function useSession() {
               trustToken: stored.trustToken,
             });
             setNotice("Reconnected as trusted device");
+            trackEvent("pair_result", {
+              method: "trusted",
+              success: true,
+              duration_ms: Math.round(performance.now() - started),
+            });
           } catch (trustErr) {
+            trackEvent("pair_result", {
+              method: "trusted",
+              success: false,
+              failure_reason: trustErr instanceof ApiError && trustErr.status === 401 ? "invalid_token" : "timeout",
+              duration_ms: Math.round(performance.now() - started),
+            });
             if (trustErr instanceof ApiError && trustErr.status === 401) {
               removeTrustGrant(stored.hostId);
             }
@@ -162,6 +185,17 @@ export function useSession() {
       setSession(status);
       if (code && status.role === "guest") setNotice("Connected to Synq");
     } catch (err) {
+      if (code) {
+        const failureReason = err instanceof ApiError
+          ? (err.status === 401 ? "expired_pin" : err.status === 429 ? "rate_limited" : "other")
+          : "timeout";
+        trackEvent("pair_result", {
+          method: pairMethod,
+          success: false,
+          failure_reason: failureReason,
+          duration_ms: Math.round(performance.now() - started),
+        });
+      }
       if (code || !(err instanceof ApiError && err.status === 401)) {
         setError(err instanceof ApiError ? err.message : "Could not reach the host. Check your network.");
       }
@@ -198,14 +232,14 @@ export function useSession() {
   function join(value: string) {
     const pin = value.replace(/\s/g, "");
     if (/^\d{6}$/.test(pin)) {
-      void connect(pin);
+      void connect(pin, "pin");
       return;
     }
     try {
       const url = new URL(value.trim());
       const code = codeOf(url);
       if (url.origin !== location.origin || !code) throw new Error();
-      void connect(code);
+      void connect(code, "manual");
     } catch {
       setError("Enter your phone’s six-digit code or an invitation link for this session.");
     }

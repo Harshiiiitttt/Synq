@@ -3,6 +3,7 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import { ApiError, putChunk, request, type TransferCheckpoint, type UploadStats } from "./api";
 import { adaptChunkSize, FIXED_CHUNK_BYTES, MAX_CHUNK_BYTES } from "./transfer-policy";
+import { sizeBucket, trackEvent } from "./telemetry";
 
 type Stage = "queued" | "preparing" | "sending" | "paused" | "cancelling" | "cancel pending" | "cancelled" | "sent";
 export type QueueItem = {
@@ -124,10 +125,37 @@ export function useTransferQueue(onNoRecipient: () => void) {
         }
         sent.current.set(id, input.file);
         sources.current.delete(id);
+        const activeSeconds = Math.max(stats.activeMs / 1000, 0.001);
+        const avgMbps = Number(((size * 8) / (activeSeconds * 1_000_000)).toFixed(2));
+        const peakBps = stats.samples.length ? Math.max(...stats.samples) : 0;
+        const peakMbps = Number(((peakBps * 8) / 1_000_000).toFixed(2));
+        trackEvent("transfer_completed", {
+          direction: "send",
+          size_bucket: sizeBucket(size),
+          mode: stats.mode ?? (input.adaptive ? "adaptive" : "fixed"),
+          avg_mbps: avgMbps,
+          peak_mbps: peakMbps,
+          chunks: stats.chunks,
+          last_chunk_kb: Math.round(stats.lastChunkBytes / 1024),
+          resumes: stats.resumes,
+          duration_ms: Math.round(stats.activeMs),
+        });
       } catch (error) {
         if (signal.aborted) return;
         finalStage = "paused";
         if (error instanceof ApiError && error.status === 412) onNoRecipient();
+        const errorCode = error instanceof ApiError
+          ? (error.status === 422 ? "checksum_mismatch" : error.status === 507 ? "storage_error" : error.status === 408 ? "network_drop" : "other")
+          : "network_drop";
+        trackEvent("transfer_failed", {
+          direction: "send",
+          size_bucket: sizeBucket(size),
+          mode: stats.mode ?? (input.adaptive ? "adaptive" : "fixed"),
+          chunks: stats.chunks,
+          resumes: stats.resumes,
+          duration_ms: Math.round(stats.activeMs),
+          error_code: errorCode,
+        });
         detail = error instanceof ApiError ? error.message : "Connection interrupted. Resume when the host is reachable.";
       } finally {
         active.current = null;
@@ -175,6 +203,18 @@ export function useTransferQueue(onNoRecipient: () => void) {
       }
       sources.current.delete(id);
       update(id, { stage: "cancelled" });
+      const current = items.find(item => item.id === id);
+      if (current) {
+        trackEvent("transfer_failed", {
+          direction: "send",
+          size_bucket: sizeBucket(current.size),
+          mode: current.stats.mode ?? "adaptive",
+          chunks: current.stats.chunks,
+          resumes: current.stats.resumes,
+          duration_ms: Math.round(current.stats.activeMs),
+          error_code: "cancelled",
+        });
+      }
     } catch (error) {
       if (error instanceof ApiError && error.status === 409) {
         const source = sources.current.get(id);

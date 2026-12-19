@@ -1,5 +1,6 @@
 import argparse
 import ipaddress
+import platform
 import socket
 import tempfile
 import webbrowser
@@ -10,6 +11,7 @@ import uvicorn
 
 from .app import Session, create_app
 from .discovery import LanDiscovery
+from .telemetry import TelemetryClient
 from .trust import TrustStore
 
 LAN_RANGES = tuple(
@@ -69,7 +71,9 @@ def main() -> None:
         origin = f"{scheme}://{address}:{5173 if args.dev else listener.getsockname()[1]}"
         with tempfile.TemporaryDirectory(prefix="synq-") as directory:
             trust_store = TrustStore()
-            session = Session(origin, Path(directory), trust_store=trust_store)
+            telemetry = TelemetryClient(app_version="0.3.19")
+            telemetry.record("app_started", {"os_version": platform.release()[:32]})
+            session = Session(origin, Path(directory), trust_store=trust_store, telemetry=telemetry)
             discovery = LanDiscovery(
                 host_id=session.host_id,
                 name=session.host_name,

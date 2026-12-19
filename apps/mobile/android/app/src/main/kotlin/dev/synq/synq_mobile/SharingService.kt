@@ -16,6 +16,7 @@ import android.os.ResultReceiver
 class SharingService : Service() {
     private var cpuLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
+    private var multicastLock: WifiManager.MulticastLock? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -33,6 +34,15 @@ class SharingService : Service() {
                 wifiLock = applicationContext.getSystemService(WifiManager::class.java)
                     .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "Synq:sharing")
                     .apply { acquire() }
+            }
+            if (multicastLock == null) {
+                try {
+                    multicastLock = applicationContext.getSystemService(WifiManager::class.java)
+                        .createMulticastLock("Synq:sharing-discovery")
+                        .apply { setReferenceCounted(false); acquire() }
+                } catch (_: RuntimeException) {
+                    // Still accept direct QR and code connections.
+                }
             }
             ready?.send(1, null)
         } catch (_: RuntimeException) {
@@ -65,6 +75,7 @@ class SharingService : Service() {
     }
 
     override fun onDestroy() {
+        multicastLock?.takeIf { it.isHeld }?.release()
         wifiLock?.takeIf { it.isHeld }?.release()
         cpuLock?.takeIf { it.isHeld }?.release()
         super.onDestroy()

@@ -1,7 +1,10 @@
 package dev.synq.synq_mobile
 
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -12,10 +15,48 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.StandardMethodCodec
 import java.security.MessageDigest
+import java.net.Inet4Address
+import java.net.NetworkInterface
 
 class MainActivity : FlutterActivity() {
     private var linkChannel: MethodChannel? = null
     private var initialLink: String? = null
+    private var discoveryLock: WifiManager.MulticastLock? = null
+
+    override fun onStart() {
+        super.onStart()
+        try {
+            discoveryLock = applicationContext.getSystemService(WifiManager::class.java)
+                .createMulticastLock("Synq:discovery")
+                .apply { setReferenceCounted(false); acquire() }
+        } catch (_: RuntimeException) {
+            // Broadcast and manual pairing remain available.
+        }
+    }
+
+    override fun onStop() {
+        discoveryLock?.takeIf { it.isHeld }?.release()
+        discoveryLock = null
+        super.onStop()
+    }
+
+    private fun lanAddresses(): Map<String, List<String>> {
+        val connectivity = getSystemService(ConnectivityManager::class.java)
+        val interfaces = connectivity.allNetworks.flatMap { network ->
+            val capabilities = connectivity.getNetworkCapabilities(network)
+            if (capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) != true &&
+                capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) != true) {
+                return@flatMap emptyList()
+            }
+            val name = connectivity.getLinkProperties(network)?.interfaceName
+                ?: return@flatMap emptyList()
+            NetworkInterface.getByName(name)?.interfaceAddresses.orEmpty()
+        }
+        return mapOf(
+            "addresses" to interfaces.mapNotNull { (it.address as? Inet4Address)?.hostAddress }.distinct(),
+            "broadcasts" to interfaces.mapNotNull { (it.broadcast as? Inet4Address)?.hostAddress }.distinct()
+        )
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -43,18 +84,6 @@ class MainActivity : FlutterActivity() {
                 result.notImplemented()
             }
         }
-        val ui = getSharedPreferences("synq_ui", MODE_PRIVATE)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "synq/theme")
-            .setMethodCallHandler { call, result ->
-                when (call.method) {
-                    "read" -> result.success(ui.getString("mode", null))
-                    "write" -> {
-                        ui.edit().putString("mode", call.arguments as String).apply()
-                        result.success(null)
-                    }
-                    else -> result.notImplemented()
-                }
-            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "synq/updates")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -135,6 +164,13 @@ class MainActivity : FlutterActivity() {
                     }
                     "storageDir" -> {
                         result.success(filesDir.absolutePath)
+                    }
+                    "lanAddresses" -> {
+                        try {
+                            result.success(lanAddresses())
+                        } catch (_: Exception) {
+                            result.success(emptyMap<String, List<String>>())
+                        }
                     }
                     else -> result.notImplemented()
                 }

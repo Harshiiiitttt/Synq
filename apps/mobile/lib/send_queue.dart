@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import 'dashboard.dart' show body, title;
 import 'synq_theme.dart';
+import 'smart_transfer.dart' show SpeedChart;
 
 String fileSize(int bytes) {
   if (bytes < 1024) return '$bytes B';
@@ -142,7 +143,7 @@ Future<List<PlatformFile>?> reviewQueue(
                                     children: [
                                       Text(
                                         '${index + 1}. ${file.name}',
-                                        maxLines: 2,
+                                        maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                         style: const TextStyle(
                                           fontWeight: FontWeight.w600,
@@ -225,6 +226,7 @@ class SendProgress extends StatelessWidget {
     return TransferCard(
       key: ValueKey((index, preparing)),
       name: names[index],
+      speed: paused ? 0 : bytesPerSec,
       thumbnail: thumbnail,
       progress: fraction,
       running: !paused && !preparing && fraction > 0 && fraction < 1,
@@ -277,6 +279,7 @@ class TransferCard extends StatelessWidget {
     required this.name,
     required this.progress,
     required this.info,
+    this.speed = 0,
     this.thumbnail,
     this.actions = const [],
     this.running = false,
@@ -284,6 +287,7 @@ class TransferCard extends StatelessWidget {
   final String name;
   final double progress;
   final Widget info;
+  final double speed;
   final Widget? thumbnail;
   final List<Widget> actions;
   final bool running;
@@ -301,11 +305,34 @@ class TransferCard extends StatelessWidget {
       child: Row(
         spacing: 12,
         children: [
-          if (thumbnail != null)
-            ClipRRect(
-              borderRadius: BorderRadius.circular(10),
-              child: SizedBox.square(dimension: 46, child: thumbnail),
+          SizedBox.square(
+            dimension: 40,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                Positioned.fill(
+                  child: CircularProgressIndicator(
+                    value: progress.clamp(0, 1),
+                    strokeWidth: 3,
+                    color: c.accent,
+                    backgroundColor: c.activeBorder,
+                  ),
+                ),
+                if (thumbnail != null)
+                  ClipOval(
+                    child: SizedBox.square(dimension: 32, child: thumbnail),
+                  )
+                else
+                  Icon(
+                    actions.isEmpty
+                        ? Icons.south_west_rounded
+                        : Icons.north_east_rounded,
+                    size: 18,
+                    color: c.accent,
+                  ),
+              ],
             ),
+          ),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -352,6 +379,11 @@ class TransferCard extends StatelessWidget {
                   ),
                 ),
                 info,
+                _LiveGraph(
+                  key: ValueKey(name),
+                  speed: speed,
+                  progress: progress,
+                ),
               ],
             ),
           ),
@@ -401,4 +433,34 @@ class _ShimmerState extends State<_Shimmer>
       ),
     ),
   );
+}
+
+class _LiveGraph extends StatefulWidget {
+  const _LiveGraph({super.key, required this.speed, required this.progress});
+  final double speed, progress;
+  @override
+  State<_LiveGraph> createState() => _LiveGraphState();
+}
+
+class _LiveGraphState extends State<_LiveGraph> {
+  List<double> samples = [];
+  @override
+  void didUpdateWidget(_LiveGraph oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.progress < oldWidget.progress) samples = [];
+    if (widget.speed > 0 && widget.progress != oldWidget.progress) {
+      samples = [...samples.skip(samples.length >= 30 ? 1 : 0), widget.speed];
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => samples.length < 2
+      ? const SizedBox.shrink()
+      : Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: CustomPaint(
+            size: const Size(double.infinity, 30),
+            painter: SpeedChart(samples, 1, context.colors.accent),
+          ),
+        );
 }

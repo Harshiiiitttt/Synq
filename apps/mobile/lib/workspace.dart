@@ -19,6 +19,15 @@ class _WorkspaceState extends State<_Workspace> {
   Dashboard get data => widget.data;
   int filter = 0, tab = 0;
   bool? useGrid;
+  String? category;
+  void chooseCategory(String? type) {
+    HapticFeedback.selectionClick();
+    setState(() {
+      category = type;
+      selected.clear();
+    });
+  }
+
   final selected = <String>{};
   bool get waiting => !data.isClient && data.devices.isEmpty;
   bool get pairingOnly => waiting && data.files.isEmpty && data.sending == null;
@@ -114,6 +123,7 @@ class _WorkspaceState extends State<_Workspace> {
     if (i < 0 || i > 2 || (filter == i && sender == null)) return;
     HapticFeedback.selectionClick();
     setState(() {
+      category = null;
       filter = i;
       sender = null;
       selected.clear();
@@ -122,7 +132,6 @@ class _WorkspaceState extends State<_Workspace> {
   }
 
   Widget _settings(bool devices) {
-    final c = context.colors;
     final d = data;
     return ListView(
       padding: EdgeInsets.fromLTRB(
@@ -145,12 +154,13 @@ class _WorkspaceState extends State<_Workspace> {
             for (final entry in data.connectedDevices.entries)
               ListTile(
                 contentPadding: EdgeInsets.zero,
-                leading: Icon(Icons.devices_rounded, color: c.accent),
+                leading: DeviceAvatar(entry.value),
                 title: Text(entry.value),
                 trailing: const _Dot(),
                 onTap: () {
                   _changeTab(0);
                   setState(() {
+                    category = null;
                     filter = 2;
                     sender = entry.key;
                     selected.clear();
@@ -177,35 +187,7 @@ class _WorkspaceState extends State<_Workspace> {
             ),
           ],
         ] else ...[
-          if (d.openTrusted != null)
-            ListTile(
-              leading: const Icon(Icons.devices),
-              title: const Text('Trusted devices'),
-              onTap: d.openTrusted,
-            ),
-          if (d.fingerprint != null)
-            ListTile(
-              leading: const Icon(Icons.lock_outline),
-              title: const Text('Verify connection'),
-              onTap: () => d._verify(context),
-            ),
-          if (d.openUpdate != null)
-            ListTile(
-              leading: const Icon(Icons.system_update_alt),
-              title: Text('Update available · ${d.updateVersion}'),
-              onTap: d.openUpdate,
-            ),
-          ListTile(
-            leading: const Icon(Icons.help_outline),
-            title: const Text('Help'),
-            onTap: () => d._help(context),
-          ),
-          const Divider(),
-          ListTile(
-            leading: const Icon(Icons.power_settings_new),
-            title: Text(d.isClient ? 'Disconnect' : 'End session'),
-            onTap: d.busy ? null : d.stop,
-          ),
+          d._settingsGroups(context, (action) => action()),
         ],
       ],
     );
@@ -215,6 +197,7 @@ class _WorkspaceState extends State<_Workspace> {
   Widget build(BuildContext context) {
     final d = data;
     final bottom = MediaQuery.paddingOf(context).bottom;
+    final dockInset = bottom + 4;
     final transfers = tab == 0 && !pairingOnly;
     final compact = MediaQuery.sizeOf(context).height < 480;
     final grid =
@@ -260,32 +243,42 @@ class _WorkspaceState extends State<_Workspace> {
                 if (transfers) controls,
               ],
               Expanded(
-                child: tab != 0
-                    ? _settings(tab == 1)
-                    : pairingOnly
-                    ? SingleChildScrollView(
-                        padding: EdgeInsets.fromLTRB(20, 12, 20, bottom + 96),
-                        child: _FadeSlideIn(child: _Pairing(data: d)),
-                      )
-                    : AnimatedSwitcher(
-                        duration: motion(context, 180),
-                        switchInCurve: Curves.easeOutCubic,
-                        transitionBuilder: (child, a) => FadeTransition(
-                          opacity: a,
-                          child: SlideTransition(
-                            position: Tween(
-                              begin: const Offset(0, .03),
-                              end: Offset.zero,
-                            ).animate(a),
-                            child: child,
+                child: KeyedSubtree(
+                  key: ValueKey((tab, pairingOnly)),
+                  child: _FadeSlideIn(
+                    child: tab != 0
+                        ? _settings(tab == 1)
+                        : pairingOnly
+                        ? SingleChildScrollView(
+                            padding: EdgeInsets.fromLTRB(
+                              20,
+                              12,
+                              20,
+                              bottom + 96,
+                            ),
+                            child: _Pairing(data: d),
+                          )
+                        : AnimatedSwitcher(
+                            duration: motion(context, 180),
+                            switchInCurve: Curves.easeOutCubic,
+                            transitionBuilder: (child, a) => FadeTransition(
+                              opacity: a,
+                              child: SlideTransition(
+                                position: Tween(
+                                  begin: const Offset(0, .03),
+                                  end: Offset.zero,
+                                ).animate(a),
+                                child: child,
+                              ),
+                            ),
+                            child: _Transfers(
+                              key: ValueKey((grid, filter, category, sender)),
+                              state: this,
+                              grid: grid,
+                            ),
                           ),
-                        ),
-                        child: _Transfers(
-                          key: ValueKey(grid),
-                          state: this,
-                          grid: grid,
-                        ),
-                      ),
+                  ),
+                ),
               ),
             ],
           ),
@@ -294,21 +287,10 @@ class _WorkspaceState extends State<_Workspace> {
               left: 0,
               right: 0,
               bottom: 0,
-              height: bottom + 12,
+              height: dockInset,
               child: IgnorePointer(
                 child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [
-                        context.colors.app.withValues(alpha: 0),
-                        context.colors.app,
-                        context.colors.app,
-                      ],
-                      stops: const [0, .5, 1],
-                    ),
-                  ),
+                  decoration: BoxDecoration(color: context.colors.app),
                 ),
               ),
             ),
@@ -316,7 +298,7 @@ class _WorkspaceState extends State<_Workspace> {
             Positioned(
               left: 16,
               right: 16,
-              bottom: bottom + 84,
+              bottom: dockInset + 72,
               child: _Actions(
                 count: selected.length,
                 clear: _clear,
@@ -335,9 +317,9 @@ class _WorkspaceState extends State<_Workspace> {
               ),
             ),
           Positioned(
-            left: 16,
-            right: 16,
-            bottom: bottom + 12,
+            left: 0,
+            right: 0,
+            bottom: dockInset,
             child: _Segments(tab, _changeTab, deviceCount: d.devices.length),
           ),
         ],
@@ -418,131 +400,273 @@ class _PairingState extends State<_Pairing> {
     final d = data;
     final qr = d.qrUrl;
     final hasQr = qr != null && qr.isNotEmpty;
-    return Column(
+    final c = context.colors;
+    final large = MediaQuery.textScalerOf(context).scale(14) > 18;
+    final scan = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
       children: [
-        Text(
-          d.devices.isEmpty ? 'Pair a device' : 'Pair another device',
-          style: title,
-          textAlign: TextAlign.center,
-        ),
+        Icon(Icons.qr_code_scanner_rounded, color: c.accent, size: 24),
         const SizedBox(height: 8),
-        if (_problem != null)
-          Semantics(liveRegion: true, child: Text(_problem!)),
-        if (d.devices.isEmpty) const Text('Waiting for a device…', style: body),
-        if (d.fingerprint != null) ...[
-          const SizedBox(height: 16),
-          const Text(
-            'Before you open the link',
-            style: _label,
-            textAlign: TextAlign.center,
-          ),
-          const SizedBox(height: 4),
-          const Text(
-            'A browser may say “Not private” for this temporary link. Open Advanced and proceed only if the address and fingerprint match.',
-            style: body,
-            textAlign: TextAlign.center,
-          ),
-          TextButton.icon(
-            onPressed: () => d._verify(context),
-            icon: const Icon(Icons.lock_outline, size: 17),
-            label: const Text('Verify fingerprint'),
-          ),
-        ],
-        if (hasQr) ...[
-          const SizedBox(height: 8),
-          QrImageView(
-            data: qr,
-            size: 196,
-            padding: const EdgeInsets.all(12),
-            backgroundColor: Colors.white,
-            semanticsLabel: 'Single-use Synq invitation',
-          ),
-          const Text(
-            'Scan with Synq or your camera',
-            style: body,
-            textAlign: TextAlign.center,
-          ),
-        ],
+        Text(
+          'Scan with Synq or your camera',
+          style: c.text(15, weight: FontWeight.w700),
+        ),
         if (d.renewQr != null)
           TextButton.icon(
+            style: TextButton.styleFrom(
+              padding: EdgeInsets.zero,
+              alignment: Alignment.centerLeft,
+            ),
             onPressed: d.renewQr,
-            icon: const Icon(Icons.refresh, size: 18),
-            label: const Text('New QR code'),
+            icon: const Icon(Icons.refresh_rounded, size: 16),
+            label: const Text('New QR code', style: TextStyle(fontSize: 12)),
           ),
-        const Divider(height: 30),
-        const Text(
-          'Or open this address and enter the code',
-          style: body,
-          textAlign: TextAlign.center,
-        ),
-        const SizedBox(height: 6),
-        Wrap(
-          spacing: 8,
-          alignment: WrapAlignment.center,
-          crossAxisAlignment: WrapCrossAlignment.center,
+      ],
+    );
+    return Align(
+      alignment: Alignment.topCenter,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 500),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            SelectableText(
-              d.address!,
-              style: _label,
-              textAlign: TextAlign.center,
+            Text(
+              d.devices.isEmpty ? 'Pair a device' : 'Pair another device',
+              style: c
+                  .text(26, weight: FontWeight.w700)
+                  .copyWith(letterSpacing: -.9),
             ),
-            TextButton.icon(
-              onPressed: () => _copy(d.address!),
-              icon: Icon(
-                _copied == d.address!
-                    ? Icons.check_rounded
-                    : Icons.copy_outlined,
-                size: 18,
+            if (d.devices.isEmpty)
+              Row(
+                children: [
+                  const _Dot(),
+                  const SizedBox(width: 7),
+                  Flexible(
+                    child: Text(
+                      'Waiting for a device…',
+                      style: c.text(13, color: c.muted),
+                    ),
+                  ),
+                ],
               ),
-              label: _copyLabel(d.address!, 'Copy address'),
+            if (_problem != null)
+              Semantics(liveRegion: true, child: Text(_problem!)),
+            if (d.fingerprint != null) ...[
+              const SizedBox(height: 14),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(Icons.shield_outlined, size: 18, color: c.muted),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Before you open the link',
+                          style: _label.copyWith(fontSize: 13, color: c.ink),
+                        ),
+                        Text(
+                          'If your browser says “Not private”, only proceed if the address and fingerprint match.',
+                          style: c.text(12, color: c.muted),
+                        ),
+                        TextButton(
+                          style: TextButton.styleFrom(
+                            minimumSize: const Size(0, 36),
+                            padding: EdgeInsets.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          onPressed: () => d._verify(context),
+                          child: const Text(
+                            'Verify fingerprint',
+                            style: TextStyle(fontSize: 13),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ],
+            if (hasQr)
+              Container(
+                margin: const EdgeInsets.only(top: 10, bottom: 18),
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(22),
+                  gradient: LinearGradient(
+                    colors: [c.radar, c.activeBorder],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
+                ),
+                child: LayoutBuilder(
+                  builder: (context, box) {
+                    final stacked = large || box.maxWidth < 284;
+                    final size = stacked
+                        ? math.min(214.0, box.maxWidth)
+                        : math.min(204.0, box.maxWidth * .56);
+                    final code = AnimatedSwitcher(
+                      duration: motion(context, 220),
+                      layoutBuilder: (current, previous) =>
+                          current ?? const SizedBox.shrink(),
+                      child: ClipRRect(
+                        key: ValueKey(qr),
+                        borderRadius: BorderRadius.circular(14),
+                        child: QrImageView(
+                          data: qr,
+                          size: size,
+                          padding: const EdgeInsets.all(14),
+                          backgroundColor: Colors.white,
+                          semanticsLabel: 'Single-use Synq invitation',
+                        ),
+                      ),
+                    );
+                    return stacked
+                        ? Column(spacing: 10, children: [code, scan])
+                        : Row(
+                            spacing: 16,
+                            children: [
+                              code,
+                              Expanded(child: scan),
+                            ],
+                          );
+                  },
+                ),
+              ),
+            if (!hasQr && d.renewQr != null)
+              TextButton(
+                onPressed: d.renewQr,
+                child: const Text('New QR code'),
+              ),
+            Text(
+              hasQr ? 'Or pair in a browser' : 'Pair in a browser',
+              style: c.text(17, weight: FontWeight.w700),
             ),
+            const SizedBox(height: 4),
+            Text(
+              'Open this address and enter the code.',
+              style: c.text(13, color: c.muted),
+            ),
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: c.border),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: SelectableText(
+                          d.address!,
+                          style: c.text(13, mono: true),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Copy address',
+                        onPressed: () => _copy(d.address!),
+                        icon: Icon(
+                          _copied == d.address!
+                              ? Icons.check_rounded
+                              : Icons.copy_rounded,
+                          size: 18,
+                          color: c.accent,
+                        ),
+                      ),
+                    ],
+                  ),
+                  Divider(color: c.border, height: 12),
+                  if (d.pin.length == 6)
+                    Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      spacing: 12,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        SelectableText(
+                          '${d.pin.substring(0, 3)} ${d.pin.substring(3)}',
+                          style: c
+                              .text(
+                                28,
+                                color: c.accent,
+                                mono: true,
+                                weight: FontWeight.w700,
+                              )
+                              .copyWith(letterSpacing: 2),
+                        ),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          spacing: 5,
+                          children: [
+                            Icon(
+                              Icons.timer_outlined,
+                              size: 15,
+                              color: c.muted,
+                            ),
+                            Text(
+                              _formatCountdown(d.pinRemainingSeconds),
+                              semanticsLabel:
+                                  'Expires in ${_formatCountdown(d.pinRemainingSeconds)}',
+                              style: c.text(13, color: c.muted, mono: true),
+                            ),
+                          ],
+                        ),
+                      ],
+                    )
+                  else
+                    TextButton(
+                      onPressed: d.renew,
+                      child: const Text('Get a new code'),
+                    ),
+                ],
+              ),
+            ),
+            if (hasQr) ...[
+              const SizedBox(height: 14),
+              Flex(
+                direction: large ? Axis.vertical : Axis.horizontal,
+                spacing: 10,
+                children: [
+                  Flexible(
+                    flex: large ? 0 : 3,
+                    fit: FlexFit.tight,
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                      ),
+                      onPressed: () => _copy(qr),
+                      icon: Icon(
+                        _copied == qr
+                            ? Icons.check_rounded
+                            : Icons.link_rounded,
+                        size: 18,
+                      ),
+                      label: _copyLabel(qr, 'Copy invite link'),
+                    ),
+                  ),
+                  if (Platform.isIOS || Platform.isAndroid)
+                    Flexible(
+                      flex: large ? 0 : 2,
+                      fit: FlexFit.tight,
+                      child: FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                        ),
+                        onPressed: () => _share(context, qr),
+                        icon: const Icon(Icons.share_outlined, size: 17),
+                        label: const Text('Share'),
+                      ),
+                    ),
+                ],
+              ),
+            ],
           ],
         ),
-        if (d.pin.length == 6) ...[
-          const SizedBox(height: 14),
-          SelectableText(
-            '${d.pin.substring(0, 3)} ${d.pin.substring(3)}',
-            style: const TextStyle(
-              fontSize: 32,
-              letterSpacing: 3,
-              fontWeight: FontWeight.w600,
-              fontFeatures: [FontFeature.tabularFigures()],
-            ),
-          ),
-          Wrap(
-            alignment: WrapAlignment.center,
-            children: [
-              const Text('Expires in ', style: body),
-              Text(_formatCountdown(d.pinRemainingSeconds), style: body),
-            ],
-          ),
-        ] else
-          TextButton(onPressed: d.renew, child: const Text('Get a new code')),
-        if (hasQr) ...[
-          const SizedBox(height: 20),
-          Wrap(
-            spacing: 12,
-            runSpacing: 8,
-            alignment: WrapAlignment.center,
-            children: [
-              OutlinedButton.icon(
-                onPressed: () => _copy(qr),
-                icon: Icon(
-                  _copied == qr ? Icons.check_rounded : Icons.copy_outlined,
-                  size: 18,
-                ),
-                label: _copyLabel(qr, 'Copy invite link'),
-              ),
-              if (Platform.isIOS || Platform.isAndroid)
-                FilledButton.icon(
-                  onPressed: () => _share(context, qr),
-                  icon: const Icon(Icons.share_outlined, size: 18),
-                  label: const Text('Share'),
-                ),
-            ],
-          ),
-        ],
-      ],
+      ),
     );
   }
 }

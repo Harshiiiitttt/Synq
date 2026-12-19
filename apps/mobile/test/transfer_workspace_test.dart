@@ -16,6 +16,7 @@ void main() {
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
         Set<String>? saved;
+        var openedHistory = 0;
         await tester.pumpWidget(
           MaterialApp(
             theme: SynqColors(brightness).theme,
@@ -41,6 +42,11 @@ void main() {
                   },
               ],
               busy: false,
+              history: () => openedHistory++,
+              preferences: () {},
+              changeTheme: (_) {},
+              openTrusted: () {},
+              fingerprint: 'ab' * 32,
               start: () {},
               stop: () {},
               renew: () {},
@@ -52,8 +58,15 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Settings'));
+        await tester.pumpAndSettle();
+        expect(find.text('Verify connection'), findsOneWidget);
+        await tester.tap(find.text('Transfer history'));
+        await tester.pumpAndSettle();
+        expect(openedHistory, 1);
+        expect(find.text('Settings'), findsNothing);
         final dock = find.byType(BackdropFilter);
-        expect(tester.getBottomLeft(dock).dy, 764);
+        expect(tester.getBottomLeft(dock).dy, 772);
         expect(tester.getSize(dock).height, 62);
         expect(
           tester.getBottomLeft(find.text('Send')).dy,
@@ -94,6 +107,20 @@ void main() {
         await tester.tap(find.text('More'));
         await tester.pumpAndSettle();
         expect(find.text('End session'), findsOneWidget);
+        final start = tester.getCenter(find.text('More').last);
+        final middle = tester.getCenter(find.text('Devices (2)'));
+        final drag = await tester.startGesture(start);
+        await drag.moveTo(Offset.lerp(start, middle, .7)!);
+        await tester.pump();
+        await drag.moveTo(middle);
+        await tester.pump();
+        expect(find.text('End session'), findsOneWidget);
+        await drag.up();
+        await tester.pumpAndSettle();
+        expect(find.text('Connected devices'), findsOneWidget);
+        await tester.dragFrom(middle, Offset(-width / 3, 0));
+        await tester.pumpAndSettle();
+        expect(find.text('Send'), findsOneWidget);
         expect(tester.takeException(), isNull);
       });
     }

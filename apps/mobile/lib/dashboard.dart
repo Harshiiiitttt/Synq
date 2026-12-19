@@ -48,6 +48,8 @@ class Dashboard extends StatelessWidget {
     required this.open,
     this.error,
     this.changeTheme,
+    this.preferences,
+    this.history,
     this.sending,
     this.fingerprint,
     this.pinRemainingSeconds = 300,
@@ -75,6 +77,7 @@ class Dashboard extends StatelessWidget {
 
   final String? address, error, fingerprint, qrUrl, peerTitle;
   final String? localName;
+  final VoidCallback? preferences, history;
   final Map<String, String> connectedDevices;
   final Widget? sending;
   final ValueChanged<ThemeMode>? changeTheme;
@@ -118,46 +121,185 @@ class Dashboard extends StatelessWidget {
     );
   }
 
-  Widget _options(BuildContext context) => PopupMenuButton<String>(
+  Widget _options(BuildContext context) => IconButton(
     tooltip: 'Settings',
     padding: EdgeInsets.zero,
-    icon: Icon(Icons.settings_outlined, size: 20, color: context.colors.muted),
-    onSelected: (action) {
-      switch (action) {
-        case 'theme':
-          HapticFeedback.lightImpact();
-          changeTheme?.call(
-            context.colors.dark ? ThemeMode.light : ThemeMode.dark,
-          );
-        case 'trusted':
-          openTrusted?.call();
-        case 'verify':
-          _verify(context);
-        case 'help':
-          _help(context);
-        case 'stop':
-          stop();
-      }
+    style: IconButton.styleFrom(
+      backgroundColor: context.colors.subtle,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+    ),
+    icon: Icon(Icons.settings_outlined, size: 20, color: context.colors.ink),
+    onPressed: () async {
+      final action = await showModalBottomSheet<VoidCallback>(
+        context: context,
+        useSafeArea: true,
+        isScrollControlled: true,
+        sheetAnimationStyle: MediaQuery.disableAnimationsOf(context)
+            ? AnimationStyle.noAnimation
+            : const AnimationStyle(
+                duration: Duration(milliseconds: 250),
+                reverseDuration: Duration(milliseconds: 180),
+              ),
+        backgroundColor: context.colors.app,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
+        ),
+        builder: (sheet) => SafeArea(
+          top: false,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(18, 10, 18, 20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Center(
+                  child: Container(
+                    width: 36,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: context.colors.ring,
+                      borderRadius: pill,
+                    ),
+                  ),
+                ),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Settings',
+                        style: context.colors.text(22, weight: FontWeight.w700),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Close',
+                      onPressed: () => Navigator.pop(sheet),
+                      icon: const Icon(Icons.close_rounded, size: 20),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                _settingsGroups(context, (fn) => Navigator.pop(sheet, fn)),
+              ],
+            ),
+          ),
+        ),
+      );
+      if (context.mounted) action?.call();
     },
-    itemBuilder: (_) => [
-      if (address != null && changeTheme != null)
-        PopupMenuItem(
-          value: 'theme',
-          child: Text(context.colors.dark ? 'Light mode' : 'Dark mode'),
-        ),
-      if (openTrusted != null)
-        const PopupMenuItem(value: 'trusted', child: Text('Trusted devices')),
-      if (fingerprint != null)
-        const PopupMenuItem(value: 'verify', child: Text('Verify connection')),
-      const PopupMenuItem(value: 'help', child: Text('Help')),
-      if (address != null)
-        PopupMenuItem(
-          value: 'stop',
-          enabled: !busy,
-          child: Text(isClient ? 'Disconnect' : 'End session'),
-        ),
-    ],
   );
+
+  Widget _settingsGroups(BuildContext context, ValueChanged<VoidCallback> run) {
+    final c = context.colors;
+    final danger = Theme.of(context).colorScheme.error;
+    Widget row(
+      IconData icon,
+      String label,
+      VoidCallback? action, {
+      bool destructive = false,
+    }) {
+      final tint = destructive ? danger : c.accent;
+      return InkWell(
+        onTap: action == null ? null : () => run(action),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+          child: Row(
+            spacing: 12,
+            children: [
+              Container(
+                height: 34,
+                width: 34,
+                decoration: BoxDecoration(
+                  color: tint.withValues(alpha: .10),
+                  borderRadius: BorderRadius.circular(11),
+                ),
+                child: Icon(icon, color: tint, size: 19),
+              ),
+              Expanded(
+                child: Text(
+                  label,
+                  style: c.text(
+                    14,
+                    weight: FontWeight.w600,
+                    color: action == null
+                        ? c.muted
+                        : destructive
+                        ? danger
+                        : c.ink,
+                  ),
+                ),
+              ),
+              if (!destructive)
+                Icon(Icons.chevron_right_rounded, size: 19, color: c.muted),
+            ],
+          ),
+        ),
+      );
+    }
+
+    Widget group(List<Widget> rows) => Material(
+      color: c.speed,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(18),
+        side: BorderSide(color: c.speedBorder),
+      ),
+      child: Column(
+        children: [
+          for (final (index, item) in rows.indexed) ...[
+            if (index > 0)
+              Divider(indent: 58, endIndent: 14, height: 1, color: c.border),
+            item,
+          ],
+        ],
+      ),
+    );
+    final general = [
+      if (preferences != null)
+        row(Icons.tune_rounded, 'Appearance & transfers', preferences),
+      if (address != null && changeTheme != null)
+        row(
+          c.dark ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
+          c.dark ? 'Light mode' : 'Dark mode',
+          () {
+            HapticFeedback.selectionClick();
+            changeTheme!(c.dark ? ThemeMode.light : ThemeMode.dark);
+          },
+        ),
+      if (history != null)
+        row(Icons.history_rounded, 'Transfer history', history),
+    ];
+    return Column(
+      spacing: 14,
+      children: [
+        if (general.isNotEmpty) group(general),
+        group([
+          if (openTrusted != null)
+            row(Icons.devices_rounded, 'Trusted devices', openTrusted),
+          if (fingerprint != null)
+            row(
+              Icons.verified_user_outlined,
+              'Verify connection',
+              () => _verify(context),
+            ),
+          if (openUpdate != null)
+            row(
+              Icons.system_update_rounded,
+              'Update available · $updateVersion',
+              openUpdate,
+            ),
+          row(Icons.help_outline_rounded, 'Help', () => _help(context)),
+        ]),
+        if (address != null)
+          group([
+            row(
+              Icons.power_settings_new_rounded,
+              isClient ? 'Disconnect' : 'End session',
+              busy ? null : stop,
+              destructive: true,
+            ),
+          ]),
+      ],
+    );
+  }
 
   void _help(BuildContext context) {
     showModalBottomSheet<void>(
@@ -179,7 +321,7 @@ class Dashboard extends StatelessWidget {
               ),
               SizedBox(height: 14),
               Text(
-                'Only active Synq hosts appear nearby. If a host is missing, scan its QR or enter its address and code. Guest Wi-Fi can block discovery.',
+                'Tap a nearby phone to invite it. If a host is missing, scan its QR or enter its address and code. Guest Wi-Fi can block discovery.',
                 style: body,
               ),
               SizedBox(height: 14),
@@ -382,4 +524,26 @@ class _Dot extends StatelessWidget {
       color: online ? emerald : context.colors.muted,
     ),
   );
+}
+
+class DeviceAvatar extends StatelessWidget {
+  const DeviceAvatar(this.name, {super.key});
+  final String name;
+  @override
+  Widget build(BuildContext context) {
+    final hue = name.runes.fold<int>(0, (sum, n) => sum + n) % 360;
+    final color = HSLColor.fromAHSL(
+      1,
+      hue.toDouble(),
+      .62,
+      context.colors.dark ? 0.68 : 0.4,
+    ).toColor();
+    return CircleAvatar(
+      backgroundColor: color.withValues(alpha: .13),
+      foregroundColor: color,
+      child: Text(
+        name.trim().isEmpty ? '?' : name.trim().characters.first.toUpperCase(),
+      ),
+    );
+  }
 }

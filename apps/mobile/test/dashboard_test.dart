@@ -118,7 +118,10 @@ void main() {
   testWidgets('selection keeps native order, supports reordering and removal', (
     tester,
   ) async {
-    final selected = [_Picked('z.pdf'), _Picked('a.mp4'), _Picked('c.zip')];
+    await tester.binding.setSurfaceSize(const Size(360, 720));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final longName = '${'long' * 42}.mp4';
+    final selected = [_Picked('z.pdf'), _Picked(longName), _Picked('c.zip')];
     List<PlatformFile>? result;
     await tester.pumpWidget(
       MaterialApp(
@@ -137,6 +140,9 @@ void main() {
     await tester.tap(find.text('Pick'));
     await tester.pumpAndSettle();
     expect(find.text('1. z.pdf'), findsOneWidget);
+    final label = find.text('2. $longName');
+    expect(tester.getSize(label).width, greaterThan(140));
+    expect(tester.getSize(label).height, lessThan(32));
     final list = tester.widget<ReorderableListView>(
       find.byType(ReorderableListView),
     );
@@ -146,7 +152,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Send 2 files'));
     await tester.pumpAndSettle();
-    expect(result!.map((f) => f.name), ['c.zip', 'a.mp4']);
+    expect(result!.map((f) => f.name), ['c.zip', longName]);
   });
   for (final size in [
     const Size(320, 568),
@@ -266,7 +272,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.byTooltip('Save mine.jpg'), findsNothing);
-      await tester.fling(find.text('Transfers'), const Offset(-200, 0), 650);
+      await tester.fling(find.text('All'), const Offset(-200, 0), 650);
       await tester.pumpAndSettle();
       expect(find.text('mine.jpg'), findsOneWidget);
       expect(find.text('fox.pdf'), findsNothing);

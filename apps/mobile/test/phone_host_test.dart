@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:synq_mobile/peer_client.dart';
 import 'package:synq_mobile/phone_host.dart';
 
 void main() {
@@ -121,7 +122,9 @@ void main() {
       await call('POST', '/api/session/name', body: {'name': 'PC'});
       expect(host.devices, ['PC']);
       final invitation = await call('POST', '/api/invite');
-      final code = Uri.parse(invitation['url']).queryParameters['pair']!;
+      final inviteUri = Uri.parse(invitation['url']);
+      final code = inviteUri.queryParameters['pair']!;
+      expect(inviteUri.queryParameters['fp'], host.fingerprint);
       await pair(code, status: 409);
       cookie = '';
       expect((await pair(code))['connectedDevices'], 2);
@@ -346,6 +349,21 @@ void main() {
       expect(host.files, isEmpty);
       expect(host.incoming, isEmpty);
       expect((await host.watchUpload(id).first)['cancelled'], true);
+    },
+  );
+
+  test(
+    'second phone can pair using guest /api/invite QR URL over self-signed TLS',
+    () async {
+      await pair(host.pin);
+      final invitation = await call('POST', '/api/invite');
+      final inviteUrl = invitation['url'] as String;
+      final peer = await PeerClient.pairWithQr(
+        inviteUrl,
+        deviceName: 'Second phone',
+      );
+      addTearDown(peer.close);
+      expect(host.devices, contains('Second phone'));
     },
   );
 }

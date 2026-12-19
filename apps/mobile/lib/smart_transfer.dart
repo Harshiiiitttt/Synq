@@ -511,7 +511,7 @@ class _Measurements extends StatelessWidget {
                       duration: motion(context, 380),
                       curve: Curves.easeOutCubic,
                       builder: (context, t, _) => CustomPaint(
-                        painter: _SpeedChart(samples, t, c.accent),
+                        painter: SpeedChart(samples, t, c.accent),
                       ),
                     ),
                   ),
@@ -549,8 +549,8 @@ class _Measurements extends StatelessWidget {
   }
 }
 
-class _SpeedChart extends CustomPainter {
-  const _SpeedChart(this.speeds, this.reveal, this.color);
+class SpeedChart extends CustomPainter {
+  const SpeedChart(this.speeds, this.reveal, this.color);
   final List<num> speeds;
   final double reveal;
   final Color color;
@@ -597,7 +597,7 @@ class _SpeedChart extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_SpeedChart oldDelegate) =>
+  bool shouldRepaint(SpeedChart oldDelegate) =>
       oldDelegate.speeds != speeds ||
       oldDelegate.reveal != reveal ||
       oldDelegate.color != color;

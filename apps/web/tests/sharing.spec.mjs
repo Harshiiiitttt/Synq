@@ -30,6 +30,7 @@ test("local checksum progress switches to host-confirmed bytes in the same dialo
   await expect(page.locator(".handoff h1")).toContainText("20%");
   await expect(page.locator(".queue progress")).toHaveJSProperty("value", mib);
   await page.locator(".queue .file-trigger").click();
+  await expect(page.locator(".inspector")).toHaveCSS("width", "320px");
   await expect(page.getByLabel("Bytes checked locally")).toHaveJSProperty("value", mib);
   await page.evaluate(() => window.finishCheck());
   await expect(page.getByLabel("Verified bytes")).toHaveJSProperty("value", 0);
@@ -82,13 +83,13 @@ test("three devices have separate file sections, including after a rename", asyn
   await page.goto("http://127.0.0.1:4173");
   const groups = page.locator(".sender-group");
   await expect(groups).toHaveCount(3);
-  await expect(groups.first()).toContainText("Sent by you");
-  await expect(groups.first().getByRole("link")).toHaveCount(0);
-  await expect(groups.nth(1)).toContainText("Beach.jpg");
-  await expect(groups.nth(2)).toContainText("Mix.mp3");
+  await expect(groups.last()).toContainText("Sent by you");
+  await expect(groups.last().getByRole("link")).toHaveCount(0);
+  await expect(groups.first()).toContainText("Beach.jpg");
+  await expect(groups.nth(1)).toContainText("Mix.mp3");
   two.name = "Turbo Badger";
-  await expect(groups.nth(2)).toContainText("From Turbo Badger");
-  await expect(groups.nth(2)).toContainText("Mix.mp3");
+  await expect(groups.nth(1)).toContainText("From Turbo Badger");
+  await expect(groups.nth(1)).toContainText("Mix.mp3");
   await page.setViewportSize({width: 320, height: 740});
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
   await page.getByRole("button", { name: "Received", exact: true }).click();
@@ -331,4 +332,48 @@ test("join radar refreshes, fits small screens and accepts pasted links and code
   await expect(page.getByLabel("Paste the link")).toHaveValue("https://192.168.1.24/?pair=test");
   await paste("001 234");
   await expect(page.getByLabel("6-digit code")).toHaveValue("001234");
+});
+
+test("batch review keeps names horizontal and the queue stays in the toolbar", async ({ page }) => {
+  const upload = Promise.withResolvers();
+  await page.route("**/api/transfers/**", async route => {
+    await upload.promise;
+    await route.fulfill({ json: { offset: 0, complete: false } });
+  });
+  await page.addInitScript(() => localStorage.setItem("synq.theme", "dark"));
+  await page.route("**/api/**", route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.startsWith("/api/transfers/")) return route.fallback();
+    if (path === "/api/session") return route.fulfill({ json: {
+      role: "host", resumableUploads: true, connectedDevices: 1,
+      devices: [{ id: "a", name: "Otter", role: "guest" }],
+    } });
+    return route.fulfill({ json: [] });
+  });
+  await page.goto("http://127.0.0.1:4173");
+  await expect(page.locator(".connections li")).toHaveCount(1);
+  await expect(page.locator("html")).not.toHaveClass(/dark/);
+  const names = ["app-release.apk", "long".repeat(42) + ".zip", "a.pdf", "b.txt", "c.png", "d.mp4"];
+  await page.locator("input[type=file]").setInputFiles(names.map(name => ({
+    name, mimeType: "application/octet-stream", buffer: Buffer.from("sample"),
+  })));
+  for (const width of [1440, 360]) {
+    await page.setViewportSize({ width, height: 720 });
+    const labels = page.locator(".send-order strong");
+    await expect(labels).toHaveCount(6);
+    expect(await labels.evaluateAll(nodes => nodes.every(n => n.clientWidth > 100 && n.clientHeight < 32))).toBe(true);
+  }
+  await page.getByRole("button", {name: "Move app-release.apk down"}).click();
+  await page.getByText("Send now").click();
+  await expect(page.locator(".list-toolbar .queue strong").first()).toHaveText(names[1]);
+  await expect(page.locator(".activity-panel")).toHaveCount(0);
+  await expect(page.locator(".queue")).toHaveCSS("max-height", "126px");
+  const toggle = page.locator(".queue-toggle");
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await toggle.click();
+  await expect(page.locator(".queue li:visible")).toHaveCount(6);
+  await expect(page.locator(".queue [data-stage=queued]").first()).not.toContainText("0%");
+  await toggle.click();
+  await expect(page.locator(".queue li:visible")).toHaveCount(1);
+  upload.resolve();
 });

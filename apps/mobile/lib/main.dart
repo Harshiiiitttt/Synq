@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -17,9 +18,11 @@ import 'phone_host.dart';
 import 'qr_scanner_page.dart';
 import 'send_queue.dart';
 import 'smart_transfer.dart';
+import 'telemetry.dart';
 import 'trust_store.dart';
 
-const _themeChannel = MethodChannel('synq/theme');
+part 'preferences.dart';
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   if (Platform.isAndroid) {
@@ -40,20 +43,11 @@ Future<void> main() async {
       return result;
     };
   }
-  final saved = Platform.isAndroid
-      ? await _themeChannel.invokeMethod<String>('read')
-      : null;
-  runApp(
-    SynqApp(
-      initial:
-          ThemeMode.values.where((m) => m.name == saved).firstOrNull ??
-          ThemeMode.system,
-    ),
-  );
+  runApp(const SynqApp());
 }
 
 class SynqApp extends StatefulWidget {
-  const SynqApp({super.key, this.initial = ThemeMode.system});
+  const SynqApp({super.key, this.initial = ThemeMode.light});
   final ThemeMode initial;
   @override
   State<SynqApp> createState() => _SynqAppState();
@@ -63,9 +57,6 @@ class _SynqAppState extends State<SynqApp> {
   late ThemeMode mode = widget.initial;
   void change(ThemeMode next) {
     setState(() => mode = next);
-    if (Platform.isAndroid) {
-      unawaited(_themeChannel.invokeMethod<void>('write', next.name));
-    }
   }
 
   @override
@@ -98,13 +89,22 @@ class PhoneSession extends StatefulWidget {
   State<PhoneSession> createState() => _PhoneSessionState();
 }
 
-class _PhoneSessionState extends State<PhoneSession> {
+class _PhoneSessionState extends State<PhoneSession>
+    with WidgetsBindingObserver {
   String deviceName = Platform.isIOS ? 'iPhone' : 'Android phone';
   static const _sharing = MethodChannel('synq/sharing');
   static const _links = MethodChannel('synq/links');
   static const _updates = MethodChannel('synq/updates');
 
   AndroidUpdate? _update;
+
+  Future<void> _startBackgroundSharing() async {
+    if (Platform.isAndroid && mounted) {
+      await _sharing
+          .invokeMethod<void>('start')
+          .timeout(const Duration(seconds: 8));
+    }
+  }
 
   Future<void> _stopBackgroundSharing() async {
     if (Platform.isAndroid) {
@@ -115,14 +115,23 @@ class _PhoneSessionState extends State<PhoneSession> {
   }
 
   Directory? appStorageDir;
+  File? _settingsFile;
+  bool _review = true, _remember = false;
+  String _installId = generateInstallId();
+  late final SynqTelemetry _telemetry = SynqTelemetry(installId: _installId);
+  List<Map<String, dynamic>> _history = [];
+  Future<void> _saving = Future.value();
+  final _logged = <String>{};
   TrustStore? trustStore;
   LanDiscovery? discovery;
   List<DiscoveredPeer> discoveredPeers = [];
+  Set<String> _lanAddresses = {};
 
   PhoneHost? host;
   PeerClient? client;
   FilePreviews previews = FilePreviews();
   Timer? timer;
+  Future<void> Function()? _refreshClient;
   String? error;
   bool busy = false;
   bool savingAll = false;
@@ -207,8 +216,31 @@ class _PhoneSessionState extends State<PhoneSession> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _installErrorReporters();
     unawaited(_initServices());
     if (Platform.isAndroid) unawaited(_checkUpdate());
+  }
+
+  void _installErrorReporters() {
+    final prevFlutter = FlutterError.onError;
+    FlutterError.onError = (details) {
+      _telemetry.record('app_error', {
+        'component': 'mobile_ui',
+        'error_type': details.exception.runtimeType.toString(),
+        'message': sanitizeErrorText(details.exceptionAsString()),
+      });
+      prevFlutter?.call(details);
+    };
+    final prevPlatform = WidgetsBinding.instance.platformDispatcher.onError;
+    WidgetsBinding.instance.platformDispatcher.onError = (err, stack) {
+      _telemetry.record('app_error', {
+        'component': 'mobile_ui',
+        'error_type': err.runtimeType.toString(),
+        'message': sanitizeErrorText(err.toString()),
+      });
+      return prevPlatform?.call(err, stack) ?? false;
+    };
   }
 
   Future<void> _checkUpdate() async {
@@ -216,7 +248,16 @@ class _PhoneSessionState extends State<PhoneSession> {
       final info = await _updates.invokeMapMethod<String, String>('installed');
       final version = info?['version'];
       if (version == null) return;
-      final update = await checkAndroidUpdate(version, info?['abi'] ?? '');
+      final abi = info?['abi'] ?? '';
+      if (abi.isNotEmpty) {
+        _telemetry.platform = defaultMobilePlatform(abi);
+      }
+      final update = await checkAndroidUpdate(version, abi);
+      _telemetry.record('update_check', {
+        'current_version': version,
+        if (update != null) 'latest_version': update.version,
+        'update_available': update != null,
+      });
       if (mounted && update != null) setState(() => _update = update);
     } on PlatformException {
       // Updates are optional and independent of the sharing session.
@@ -253,6 +294,10 @@ class _PhoneSessionState extends State<PhoneSession> {
       // Model unavailable.
     }
     appStorageDir = baseDir;
+    await _loadPreferences(baseDir);
+    _telemetry.record('app_started', {
+      'os_version': sanitizeErrorText(Platform.operatingSystemVersion, maxLength: 32),
+    });
     // Clean up any leftover temporary session folders from a previous crash.
     final staleSessions = Directory(
       '${baseDir.path}${Platform.pathSeparator}synq_sessions',
@@ -271,8 +316,10 @@ class _PhoneSessionState extends State<PhoneSession> {
       onChanged: (peers) {
         if (mounted) setState(() => discoveredPeers = peers);
       },
+      onInvitation: (peer) => unawaited(_receiveInvitation(peer)),
     );
     await lan.start();
+    await _updateDiscoveryNetwork(lan);
     if (!mounted) {
       lan.stop();
       return;
@@ -282,6 +329,7 @@ class _PhoneSessionState extends State<PhoneSession> {
       discovery = lan;
       discoveredPeers = lan.peers;
     });
+    lan.setAdvertising(origin: null, name: deviceName);
     _links.setMethodCallHandler((call) async {
       if (call.method == 'openLink' && call.arguments is String) {
         await _handleIncomingLink(call.arguments as String);
@@ -304,14 +352,48 @@ class _PhoneSessionState extends State<PhoneSession> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     pause.resume();
     _messageTimer?.cancel();
     timer?.cancel();
     discovery?.stop();
     unawaited(host?.close());
     unawaited(client?.close());
-    if (host != null) unawaited(_stopBackgroundSharing());
+    if (host != null || client != null) unawaited(_stopBackgroundSharing());
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      if (host == null && client == null && !busy) {
+        discovery?.setAdvertising(origin: null, name: deviceName);
+      }
+      if (client != null) {
+        unawaited(_refreshClient?.call());
+      } else {
+        unawaited(_refreshNearby());
+      }
+    } else if (state == AppLifecycleState.paused &&
+        host == null &&
+        client == null) {
+      discovery?.setAdvertising(origin: null);
+    }
+  }
+
+  Future<void> _updateDiscoveryNetwork(LanDiscovery lan) async {
+    if (!Platform.isAndroid) return;
+    try {
+      final network = await _sharing.invokeMapMethod<String, dynamic>(
+        'lanAddresses',
+      );
+      _lanAddresses = Set<String>.from(network?['addresses'] as List? ?? []);
+      lan.setBroadcastAddresses(
+        List<String>.from(network?['broadcasts'] as List? ?? []),
+      );
+    } catch (_) {
+      // Default broadcast and multicast remain available.
+    }
   }
 
   Timer? _messageTimer;
@@ -323,7 +405,19 @@ class _PhoneSessionState extends State<PhoneSession> {
       ..clearMaterialBanners()
       ..showMaterialBanner(
         MaterialBanner(
-          content: Text(message),
+          content: TweenAnimationBuilder<double>(
+            tween: Tween(begin: 0, end: 1),
+            duration: motion(context, 260),
+            curve: Curves.easeOutCubic,
+            builder: (_, value, child) => Opacity(
+              opacity: value,
+              child: Transform.translate(
+                offset: Offset(0, 8 * (1 - value)),
+                child: child,
+              ),
+            ),
+            child: Text(message),
+          ),
           actions: [
             IconButton(
               tooltip: 'Dismiss',
@@ -338,20 +432,31 @@ class _PhoneSessionState extends State<PhoneSession> {
     });
   }
 
-  Future<void> start() async {
+  Future<void> start({DiscoveredPeer? invitePeer}) async {
+    if (busy || host != null || client != null) return;
+    if (discovery == null) {
+      notify('Synq is starting. Try again in a moment.');
+      return;
+    }
     setState(() {
       busy = true;
       error = null;
     });
     try {
+      await _updateDiscoveryNetwork(discovery!);
       final interfaces = await NetworkInterface.list(
         type: InternetAddressType.IPv4,
       );
-      final addresses = {
+      final allAddresses = {
         for (final network in interfaces)
           for (final ip in network.addresses)
             if (privateAddress(ip)) ip: network.name,
       };
+      final localAddresses = Map.of(allAddresses)
+        ..removeWhere((ip, _) => !_lanAddresses.contains(ip.address));
+      final addresses = localAddresses.isNotEmpty
+          ? localAddresses
+          : allAddresses;
       if (!mounted) return;
       if (addresses.isEmpty) {
         setState(() => error = 'Join a private Wi-Fi network, then try again.');
@@ -362,7 +467,7 @@ class _PhoneSessionState extends State<PhoneSession> {
           : await showDialog<InternetAddress>(
               context: context,
               builder: (ctx) => SimpleDialog(
-                title: const Text('Choose the network your computer uses'),
+                title: const Text('Choose the network your other device uses'),
                 children: [
                   for (final entry in addresses.entries)
                     SimpleDialogOption(
@@ -392,11 +497,7 @@ class _PhoneSessionState extends State<PhoneSession> {
               ),
       );
       try {
-        if (Platform.isAndroid && mounted) {
-          await _sharing
-              .invokeMethod<void>('start')
-              .timeout(const Duration(seconds: 8));
-        }
+        await _startBackgroundSharing();
       } catch (_) {
         await server.close();
         await _stopBackgroundSharing();
@@ -412,11 +513,21 @@ class _PhoneSessionState extends State<PhoneSession> {
         name: server.hostName,
         fingerprint: server.fingerprint,
       );
+      _logged.clear();
       setState(() => host = server);
+      if (invitePeer != null) {
+        discovery?.invite(invitePeer);
+        notify(
+          'Invitation sent to ${invitePeer.name}. Share the pairing code shown here.',
+        );
+      }
       var last = '';
       final announced = <String>{};
       timer = Timer.periodic(const Duration(seconds: 1), (_) {
         final devices = server.connectedGuests;
+        if (_remember && server.fileCount != _logged.length) {
+          _record(server.files, devices.values);
+        }
         final signature =
             '${server.pin}|${server.pinRemainingSeconds}|${server.qrToken}|$devices|${server.fileCount}|${server.incoming}';
         if (signature != last && mounted) {
@@ -444,29 +555,60 @@ class _PhoneSessionState extends State<PhoneSession> {
   }
 
   Future<void> _startClientSession(PeerClient peer) async {
+    try {
+      await _startBackgroundSharing();
+    } catch (_) {
+      await _stopBackgroundSharing();
+      await peer.close();
+      throw PeerClientException(
+        'Could not keep the session active in the background.',
+      );
+    }
+    if (!mounted) {
+      await _stopBackgroundSharing();
+      await peer.close();
+      return;
+    }
     timer?.cancel();
+    discovery?.setAdvertising(origin: null);
     setState(() {
+      _logged.clear();
       client = peer;
       error = null;
     });
     unawaited(HapticFeedback.lightImpact());
     notify('Connected to ${peer.hostName}');
     var failures = 0;
-    timer = Timer.periodic(const Duration(seconds: 2), (_) async {
-      final active = client;
-      if (active == null || !mounted) return;
+    var refreshing = false;
+    Future<void> refresh() async {
+      if (refreshing || !mounted || client != peer) return;
+      timer?.cancel();
+      refreshing = true;
       try {
-        await active.refresh();
+        await peer.refresh();
+        if (!mounted || client != peer) return;
+        _record(peer.files, peer.devices);
+        if (failures >= 3) notify('Reconnected to ${peer.hostName}');
         failures = 0;
-        if (mounted) setState(() {});
-      } catch (_) {
-        failures++;
-        if (failures >= 3 && mounted) {
-          notify('Connection to ${active.hostName} was lost.');
+        setState(() {});
+      } catch (err) {
+        if (!mounted || client != peer) return;
+        if (err is PeerClientException && err.statusCode == 401) {
+          notify('Session expired. Pair again to reconnect.');
           await _disconnectClient();
+          return;
+        }
+        if (++failures == 3) notify('Reconnecting to ${peer.hostName}…');
+      } finally {
+        refreshing = false;
+        if (mounted && client == peer) {
+          timer = Timer(Duration(seconds: failures >= 3 ? 8 : 2), refresh);
         }
       }
-    });
+    }
+
+    _refreshClient = refresh;
+    timer = Timer(const Duration(seconds: 2), refresh);
   }
 
   Future<void> _connectWithQrRaw(String raw) async {
@@ -474,18 +616,43 @@ class _PhoneSessionState extends State<PhoneSession> {
       busy = true;
       error = null;
     });
+    final clock = Stopwatch()..start();
+    _telemetry.record('pair_attempt', {'method': 'qr'});
     try {
+      final parsed = ParsedPairingLink.parse(raw);
+      String? fallbackFp;
+      if (parsed != null && parsed.fingerprint == null) {
+        for (final discovered in discoveredPeers) {
+          final fp = discovered.fingerprint;
+          if (discovered.origin == parsed.origin && fp != null && fp.isNotEmpty) {
+            fallbackFp = fp;
+            break;
+          }
+        }
+      }
       final peer = await PeerClient.pairWithQr(
         raw,
         deviceName: deviceName,
         trustStore: trustStore,
+        fallbackFingerprint: fallbackFp,
       );
+      _telemetry.record('pair_result', {
+        'method': 'qr',
+        'success': true,
+        'duration_ms': clock.elapsedMilliseconds,
+      });
       if (!mounted) {
         await peer.close();
         return;
       }
       await _startClientSession(peer);
     } catch (err) {
+      _telemetry.record('pair_result', {
+        'method': 'qr',
+        'success': false,
+        'failure_reason': err is HandshakeException ? 'tls_error' : 'other',
+        'duration_ms': clock.elapsedMilliseconds,
+      });
       if (mounted) {
         setState(() => error = err.toString());
       }
@@ -531,12 +698,18 @@ class _PhoneSessionState extends State<PhoneSession> {
 
   Future<void> connectPeer(DiscoveredPeer peer) async {
     if (busy) return;
+    if (!peer.isHosting) {
+      await start(invitePeer: peer);
+      return;
+    }
     final trusted = trustStore?.trustedHostFor(peer.id);
     if (trusted != null) {
       setState(() {
         busy = true;
         error = null;
       });
+      final trustClock = Stopwatch()..start();
+      _telemetry.record('pair_attempt', {'method': 'trusted'});
       try {
         final connected = await PeerClient.pairTrusted(
           trusted,
@@ -545,6 +718,11 @@ class _PhoneSessionState extends State<PhoneSession> {
           deviceName: deviceName,
           trustStore: trustStore,
         );
+        _telemetry.record('pair_result', {
+          'method': 'trusted',
+          'success': true,
+          'duration_ms': trustClock.elapsedMilliseconds,
+        });
         if (!mounted) {
           await connected.close();
           return;
@@ -552,6 +730,12 @@ class _PhoneSessionState extends State<PhoneSession> {
         await _startClientSession(connected);
         return;
       } catch (_) {
+        _telemetry.record('pair_result', {
+          'method': 'trusted',
+          'success': false,
+          'failure_reason': 'invalid_token',
+          'duration_ms': trustClock.elapsedMilliseconds,
+        });
         // Fall through to 6-digit code prompt if trust was revoked on host.
       } finally {
         if (mounted) setState(() => busy = false);
@@ -564,6 +748,8 @@ class _PhoneSessionState extends State<PhoneSession> {
       busy = true;
       error = null;
     });
+    final pinClock = Stopwatch()..start();
+    _telemetry.record('pair_attempt', {'method': 'pin'});
     try {
       final connected = await PeerClient.pairWithCode(
         origin: peer.origin,
@@ -572,15 +758,91 @@ class _PhoneSessionState extends State<PhoneSession> {
         deviceName: deviceName,
         trustStore: trustStore,
       );
+      _telemetry.record('pair_result', {
+        'method': 'pin',
+        'success': true,
+        'duration_ms': pinClock.elapsedMilliseconds,
+      });
       if (!mounted) {
         await connected.close();
         return;
       }
       await _startClientSession(connected);
     } catch (err) {
+      _telemetry.record('pair_result', {
+        'method': 'pin',
+        'success': false,
+        'failure_reason': err is HandshakeException ? 'tls_error' : 'expired_pin',
+        'duration_ms': pinClock.elapsedMilliseconds,
+      });
       if (mounted) setState(() => error = err.toString());
     } finally {
       if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> _receiveInvitation(DiscoveredPeer peer) async {
+    if (!mounted ||
+        busy ||
+        host != null ||
+        client != null ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    unawaited(HapticFeedback.selectionClick());
+    final accepted = await showModalBottomSheet<bool>(
+      context: context,
+      showDragHandle: true,
+      useSafeArea: true,
+      sheetAnimationStyle: MediaQuery.disableAnimationsOf(context)
+          ? AnimationStyle.noAnimation
+          : null,
+      builder: (ctx) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            spacing: 14,
+            children: [
+              DeviceAvatar(peer.name),
+              Text(
+                '${peer.name} wants to connect',
+                textAlign: TextAlign.center,
+                style: title,
+              ),
+              const Text(
+                'Accept to join their session. Enter the code on their screen if prompted.',
+                textAlign: TextAlign.center,
+              ),
+              Row(
+                spacing: 10,
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.pop(ctx, false),
+                      child: const Text('Decline'),
+                    ),
+                  ),
+                  Expanded(
+                    child: FilledButton(
+                      onPressed: () => Navigator.pop(ctx, true),
+                      child: const Text('Accept'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (accepted == true &&
+        mounted &&
+        !busy &&
+        host == null &&
+        client == null) {
+      await connectPeer(peer);
     }
   }
 
@@ -680,6 +942,8 @@ class _PhoneSessionState extends State<PhoneSession> {
       busy = true;
       error = null;
     });
+    final manualClock = Stopwatch()..start();
+    _telemetry.record('pair_attempt', {'method': 'manual'});
     try {
       final connected = await PeerClient.pairWithCode(
         origin: parsed.origin,
@@ -688,12 +952,23 @@ class _PhoneSessionState extends State<PhoneSession> {
         deviceName: deviceName,
         trustStore: trustStore,
       );
+      _telemetry.record('pair_result', {
+        'method': 'manual',
+        'success': true,
+        'duration_ms': manualClock.elapsedMilliseconds,
+      });
       if (!mounted) {
         await connected.close();
         return;
       }
       await _startClientSession(connected);
     } catch (err) {
+      _telemetry.record('pair_result', {
+        'method': 'manual',
+        'success': false,
+        'failure_reason': err is HandshakeException ? 'tls_error' : 'other',
+        'duration_ms': manualClock.elapsedMilliseconds,
+      });
       if (mounted) setState(() => error = err.toString());
     } finally {
       if (mounted) setState(() => busy = false);
@@ -873,6 +1148,7 @@ class _PhoneSessionState extends State<PhoneSession> {
     pause.resume();
     timer?.cancel();
     setState(() {
+      _refreshClient = null;
       client = null;
       previews = FilePreviews();
       busy = true;
@@ -880,7 +1156,11 @@ class _PhoneSessionState extends State<PhoneSession> {
     try {
       await active.close();
     } finally {
-      if (mounted) setState(() => busy = false);
+      await _stopBackgroundSharing();
+      if (mounted) {
+        discovery?.setAdvertising(origin: null, name: deviceName);
+        setState(() => busy = false);
+      }
     }
   }
 
@@ -912,7 +1192,7 @@ class _PhoneSessionState extends State<PhoneSession> {
     );
     if (accepted != true || !mounted) return;
     timer?.cancel();
-    discovery?.setAdvertising(origin: null);
+    discovery?.setAdvertising(origin: null, name: deviceName);
     setState(() {
       host = null;
       previews = FilePreviews();
@@ -933,7 +1213,9 @@ class _PhoneSessionState extends State<PhoneSession> {
     final lan = discovery;
     if (lan == null) return;
     if (!lan.isRunning) await lan.start();
-    // Collect one round of announcements from active hosts.
+    await _updateDiscoveryNetwork(lan);
+    await lan.refresh();
+    // Collect a round of nearby announcements.
     await Future<void>.delayed(const Duration(seconds: 2));
     if (mounted) setState(() => discoveredPeers = lan.peers);
   }
@@ -949,7 +1231,7 @@ class _PhoneSessionState extends State<PhoneSession> {
     try {
       final picked = await FilePicker.pickFiles();
       if (!mounted || picked.isEmpty) return;
-      final batch = picked.length == 1
+      final batch = !_review || picked.length == 1
           ? picked
           : await reviewQueue(context, picked);
       if (!mounted || batch == null || batch.isEmpty) return;
@@ -979,11 +1261,14 @@ class _PhoneSessionState extends State<PhoneSession> {
           notify('Device disconnected. $sent of ${batch.length} shared.');
           return;
         }
+        var fileSizeBytes = 0;
         try {
           final path = item.path;
           if (path == null) throw StateError('File unavailable');
           final file = File(path);
           final size = await file.length();
+          fileSizeBytes = size;
+          final transferWatch = Stopwatch()..start();
           final clock = Stopwatch()..start();
           final totalClock = sendClock..reset();
           if (!pause.paused) totalClock.start();
@@ -1037,13 +1322,43 @@ class _PhoneSessionState extends State<PhoneSession> {
             }
           }
           sent++;
+          final durationMs = transferWatch.elapsedMilliseconds;
+          final avgMbps = durationMs > 0
+              ? double.parse(((size * 8) / (durationMs * 1000.0)).toStringAsFixed(2))
+              : 0.0;
+          _telemetry.record('transfer_completed', {
+            'direction': 'send',
+            'size_bucket': sizeBucket(size),
+            'mode': 'adaptive',
+            'avg_mbps': avgMbps,
+            'peak_mbps': avgMbps,
+            'chunks': 1,
+            'resumes': 0,
+            'duration_ms': durationMs,
+          });
           if (mounted) {
+            _record(
+              server?.files ?? peer!.files,
+              server?.devices ?? peer!.devices,
+            );
             setState(() {
               progress = 1;
               sendRemainingSeconds = 0;
             });
           }
         } catch (err) {
+          final errCode = cancelled
+              ? 'cancelled'
+              : (err is FileSystemException ? 'storage_error' : 'network_drop');
+          _telemetry.record('transfer_failed', {
+            'direction': 'send',
+            'size_bucket': sizeBucket(fileSizeBytes),
+            'mode': 'adaptive',
+            'chunks': 0,
+            'resumes': 0,
+            'duration_ms': 0,
+            'error_code': errCode,
+          });
           if (!cancelled) {
             failed.add(item.name);
             firstError ??= _describeShareError(err);
@@ -1255,6 +1570,8 @@ class _PhoneSessionState extends State<PhoneSession> {
       },
       child: Dashboard(
         changeTheme: widget.changeTheme,
+        history: _showHistory,
+        preferences: _showPreferences,
         address: server?.origin ?? peer?.origin,
         pin: server?.pin ?? '',
         pinRemainingSeconds: server?.pinRemainingSeconds ?? 0,

@@ -85,7 +85,7 @@ class _WelcomeState extends State<_Welcome> with TickerProviderStateMixin {
           children: [
             const Padding(
               padding: EdgeInsets.symmetric(horizontal: 20),
-              child: Text('Nearby sessions', style: title),
+              child: Text('Nearby devices', style: title),
             ),
             for (final peer in d.discoveredPeers)
               ListTile(
@@ -96,7 +96,9 @@ class _WelcomeState extends State<_Welcome> with TickerProviderStateMixin {
                   overflow: TextOverflow.ellipsis,
                 ),
                 subtitle: Text(
-                  d.trustedHostIds.contains(peer.id)
+                  !peer.isHosting
+                      ? 'Available · Tap to invite'
+                      : d.trustedHostIds.contains(peer.id)
                       ? 'Trusted · Tap to reconnect'
                       : peer.origin,
                   maxLines: 1,
@@ -210,9 +212,17 @@ class _WelcomeState extends State<_Welcome> with TickerProviderStateMixin {
                                                   disabledBackgroundColor:
                                                       c.subtle,
                                                 ),
-                                                icon: const Icon(
-                                                  Icons.near_me_outlined,
-                                                  size: 29,
+                                                icon: AnimatedRotation(
+                                                  turns: d.busy ? .125 : 0,
+                                                  duration: motion(
+                                                    context,
+                                                    220,
+                                                  ),
+                                                  curve: Curves.easeOutCubic,
+                                                  child: const Icon(
+                                                    Icons.near_me_rounded,
+                                                    size: 30,
+                                                  ),
                                                 ),
                                               ),
                                             ),
@@ -305,7 +315,7 @@ class _WelcomeState extends State<_Welcome> with TickerProviderStateMixin {
                   ),
                   Text(
                     n == 0
-                        ? 'Listening on Wi-Fi · No Synq hosts found'
+                        ? 'Listening on Wi-Fi · No nearby devices found'
                         : '$n nearby on Wi-Fi · Tap to connect',
                     style: c.text(11.5, color: c.muted),
                   ),
@@ -353,9 +363,39 @@ class _Radar extends CustomPainter {
       ..color = c.ring
       ..strokeWidth = 1;
     final step = math.max(54.0, math.min(size.width, size.height) / 7);
+    final field = Rect.fromCircle(center: Offset.zero, radius: step * 3.5);
+    canvas.drawCircle(
+      Offset.zero,
+      field.width / 2,
+      Paint()
+        ..shader = RadialGradient(
+          colors: [
+            c.accent.withValues(alpha: .14),
+            c.accent.withValues(alpha: 0),
+          ],
+        ).createShader(field),
+    );
     for (int i = 1; i <= 4; i++) {
       canvas.drawCircle(Offset.zero, step * i, paint);
     }
+    // Compass divisions stay fixed as a single discovery wave travels out.
+    paint.color = c.accent.withValues(alpha: .32);
+    for (int i = 0; i < 60; i++) {
+      final angle = math.pi * i / 30;
+      final axis = Offset(math.cos(angle), math.sin(angle));
+      canvas.drawLine(
+        axis * (2 * step - (i % 5 == 0 ? 8 : 4)),
+        axis * (2 * step - 2),
+        paint,
+      );
+    }
+    if (pulse.isAnimating) {
+      final phase = pulse.value;
+      paint.color = c.accent.withValues(alpha: .38 * math.sin(math.pi * phase));
+      canvas.drawCircle(Offset.zero, 32 + step * 2.9 * phase, paint);
+    }
+    canvas.drawCircle(Offset.zero, 38, Paint()..color = c.chip);
+    canvas.drawCircle(Offset.zero, 38, paint..color = c.ring);
     paint.color = c.muted.withValues(alpha: .47);
     for (final p in points) {
       final unit = p / p.distance;
@@ -364,21 +404,15 @@ class _Radar extends CustomPainter {
       }
     }
     paint.strokeWidth = 1.2;
-    for (final radius in [39.0, 48.0]) {
-      final t =
-          (pulse.value +
-              (radius == 48 && pulse.status != AnimationStatus.dismissed
-                  ? 0.5
-                  : 0)) %
-          1;
-      paint.color = c.accent.withValues(alpha: .45 * (1 - t));
-      canvas.drawCircle(Offset.zero, radius * (1 + .35 * t), paint);
-    }
+    paint.color = c.accent.withValues(alpha: .35);
+    canvas.drawCircle(Offset.zero, 44, paint);
   }
 
   @override
   bool shouldRepaint(_Radar old) =>
-      old.c.dark != c.dark || old.points.length != points.length;
+      old.c.dark != c.dark ||
+      old.points.length != points.length ||
+      points.asMap().entries.any((e) => old.points[e.key] != e.value);
 }
 
 IconData _deviceIcon(DiscoveredPeer p) => switch (p.platform) {
@@ -428,7 +462,9 @@ class _PeerChipState extends State<_PeerChip>
   Widget build(BuildContext context) {
     final p = widget.peer;
     final c = context.colors;
-    final host = Uri.tryParse(p.origin)?.host ?? p.origin;
+    final host = p.isHosting
+        ? Uri.tryParse(p.origin)?.host ?? p.origin
+        : 'Available to pair';
     final radius = BorderRadius.circular(12);
     return AnimatedBuilder(
       animation: widget.bob,
@@ -502,7 +538,7 @@ class _PeerChipState extends State<_PeerChip>
                                         color: c.muted,
                                       ),
                                     ),
-                                    if (widget.trusted)
+                                    if (widget.trusted && p.isHosting)
                                       Icon(
                                         Icons.verified_outlined,
                                         size: 13,
@@ -630,7 +666,7 @@ class _WelcomeSheet extends StatelessWidget {
                     ],
                   ),
                   style: c
-                      .text(26, weight: FontWeight.w700)
+                      .text(large ? 26 : 28, weight: FontWeight.w700)
                       .copyWith(height: 1.15, letterSpacing: -.6),
                 ),
                 const SizedBox(height: 6),
@@ -661,7 +697,34 @@ class _WelcomeSheet extends StatelessWidget {
                         fontWeight: FontWeight.w600,
                       ),
                     ),
-                    child: Text(d.busy ? 'Connecting…' : 'Start sharing'),
+                    child: AnimatedSwitcher(
+                      duration: motion(context, 160),
+                      child: Row(
+                        key: ValueKey(d.busy),
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Flexible(
+                            child: Text(
+                              d.busy ? 'Connecting…' : 'Start sharing',
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          if (d.busy &&
+                              !MediaQuery.disableAnimationsOf(context))
+                            const SizedBox.square(
+                              dimension: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          else
+                            Icon(
+                              d.busy
+                                  ? Icons.wifi_find_rounded
+                                  : Icons.arrow_forward_rounded,
+                              size: 19,
+                            ),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
                 if (options.isNotEmpty) ...[

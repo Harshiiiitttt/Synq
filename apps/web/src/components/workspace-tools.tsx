@@ -1,33 +1,16 @@
 import { useEffect, useState } from "react";
-import { Activity, Search } from "lucide-react";
-import type { SharedFile } from "../api";
-import type { QueueItem } from "../use-transfer-queue";
-import { formatBytes } from "./smart-transfer";
-
-export function ActivityMeter({ items, files }: { items: QueueItem[]; files: SharedFile[] }) {
-  const sent = new Set(files.filter(f => f.isOwn).map(f => f.id));
-  for (const queued of items) if (queued.stage === "sent") sent.add(queued.id);
-  const item = items.find(i => i.stage === "sending");
-  const samples = (item ?? items.filter(i => i.stage === "sent" || i.stage === "paused").at(-1))?.stats.samples ?? [];
-  const peak = Math.max(...samples, 1);
-  const points = samples.map((speed, i) => `${(30 - samples.length + i) * 8 + 8},${39 - speed / peak * 36}`);
-  return <section className="meter" aria-label="Upload activity">
-    <div><Activity size={16}/> Upload <strong>{item ? formatBytes(item.speed) + "/s" : "Idle"}</strong></div>
-    <svg viewBox="0 0 240 42" preserveAspectRatio="none" aria-hidden="true">
-      <polyline points={"0,39 " + points.join(" ")} vectorEffect="non-scaling-stroke" stroke="currentColor" strokeWidth="1.7" fill="none" />
-    </svg>
-    <small>{sent.size} sent · {files.filter(f => !f.isOwn).length} received</small>
-  </section>;
-}
-
+import { Search } from "lucide-react";
 type Action = [string, () => void, string?];
 export function Commands({ actions }: { actions: Action[] }) {
   const [query, search] = useState("");
   const [index, focus] = useState(0);
   const results = actions.filter(([label]) => label.toLowerCase().includes(query.toLowerCase()));
+  useEffect(() => {
+    document.querySelector(".commands [data-active=true]")?.scrollIntoView({ block: "nearest" });
+  }, [index]);
   return <div className="commands">
     <h2>Quick actions</h2>
-    <label><Search size={17}/><input autoFocus placeholder="Find an action" aria-label="Find an action"
+    <label><Search size={17}/><input autoFocus placeholder="Search files and actions" aria-label="Find an action"
       value={query} onChange={e => { search(e.target.value); focus(0); }}
       onKeyDown={e => {
         if (!results.length) return;
@@ -37,7 +20,7 @@ export function Commands({ actions }: { actions: Action[] }) {
           focus((index + results.length + (e.key === "ArrowUp" ? -1 : 1)) % results.length);
         }
       }} /></label>
-    {results.map(([title, action, hint], i) => <button key={title} onClick={action} data-active={index === i}>
+    {results.map(([title, action, hint], i) => <button key={title + i} onClick={action} data-active={index === i}>
       {title}{hint && <kbd>{hint}</kbd>}
     </button>)}
     {!results.length && <p>No matching actions</p>}
@@ -66,12 +49,9 @@ export function launchPlane() {
 }
 
 export function useAppearance() {
-  const [dark, setDark] = useState(() => {
-    try { return localStorage.getItem("synq.theme") === "dark"; } catch { return false; }
-  });
+  const [dark, setDark] = useState(false);
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
-    try { localStorage.setItem("synq.theme", dark ? "dark" : "light"); } catch { /* Private mode. */ }
   }, [dark]);
   return { dark, toggle: () => setDark(!dark) };
 }

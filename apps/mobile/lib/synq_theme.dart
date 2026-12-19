@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-const cobalt = Color(0xff205bea);
+const cobalt = Color(0xff1954df);
 const emerald = Color(0xff10b981);
 const pill = BorderRadius.all(Radius.circular(999));
 const figures = [FontFeature.tabularFigures()];
@@ -19,8 +19,8 @@ class SynqColors {
   const SynqColors(this.brightness);
   final Brightness brightness;
   bool get dark => brightness == Brightness.dark;
-  Color get radar => dark ? const Color(0xff0c111b) : const Color(0xfff4f7fc);
-  Color get ring => dark ? const Color(0xff1c263b) : const Color(0xffdce4f2);
+  Color get radar => dark ? const Color(0xff091426) : const Color(0xfff1f6ff);
+  Color get ring => dark ? const Color(0xff253956) : const Color(0xffcfdef5);
   Color get sheet => dark ? const Color(0xff121824) : app;
   Color get chip => dark ? const Color(0xff161e2e) : app;
   Color get chipBorder => dark ? const Color(0xff243047) : border;
@@ -36,8 +36,8 @@ class SynqColors {
       dark ? const Color(0xff232d3f) : const Color(0xffe6ecf5);
   Color get border => dark ? const Color(0xff1f2937) : const Color(0xffe5e9f0);
   Color get ink => dark ? const Color(0xfff1f5f9) : const Color(0xff0f172a);
-  Color get muted => dark ? const Color(0xff94a3b8) : const Color(0xff64748b);
-  Color get accent => dark ? const Color(0xff3b82f6) : cobalt;
+  Color get muted => dark ? const Color(0xffa6b7d0) : const Color(0xff536580);
+  Color get accent => dark ? const Color(0xff84b2ff) : cobalt;
   Color get batch => dark ? const Color(0xff1e293b) : const Color(0xff0f172a);
   TextStyle text(
     double size, {
@@ -74,6 +74,11 @@ class SynqColors {
           onPrimary: Colors.white,
           surface: app,
           onSurface: ink,
+          onSurfaceVariant: muted,
+          surfaceContainerLow: sheet,
+          surfaceContainerHighest: secondary,
+          primaryContainer: activeBorder,
+          onPrimaryContainer: ink,
           outlineVariant: border,
         );
     return ThemeData(
@@ -82,6 +87,25 @@ class SynqColors {
       scaffoldBackgroundColor: app,
       fontFamily: 'Roboto',
       dividerColor: border,
+      splashFactory: InkRipple.splashFactory,
+      listTileTheme: ListTileThemeData(
+        iconColor: accent,
+        titleTextStyle: text(15, weight: FontWeight.w600),
+        subtitleTextStyle: text(13, color: muted, weight: FontWeight.w400),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: subtle,
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide.none,
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide(color: accent, width: 1.5),
+        ),
+      ),
       dividerTheme: DividerThemeData(color: border, thickness: 1),
       appBarTheme: AppBarTheme(
         backgroundColor: app,
@@ -103,6 +127,10 @@ class SynqColors {
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
+          backgroundColor: cobalt,
+          foregroundColor: Colors.white,
+          shadowColor: cobalt.withValues(alpha: .36),
+          elevation: 2,
           minimumSize: const Size(48, 52),
           textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16),
           shape: RoundedRectangleBorder(

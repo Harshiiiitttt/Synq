@@ -20,13 +20,14 @@ export function ConnectionPanel({ devices, files, pulsedPeer, onPair, selected, 
       <ul>
         {devices.map(device => {
           const Icon = deviceIcon(device.name);
+          const hue = Array.from(device.name).reduce((sum, ch) => sum + ch.charCodeAt(0), 0) % 360;
           const count = files.filter(f => !f.isOwn &&
             (f.senderId ? f.senderId === device.id : f.sender === device.name)).length;
           return (
             <li className="row" key={device.id}>
               <button aria-label={"Filter files from " + device.name} title={device.name}
                 aria-pressed={selected === device.id} onClick={() => filter(device.id)}>
-                <Icon size={15} aria-hidden="true" className={pulsedPeer === device.id ? "pulse" : undefined} />
+                <Icon style={{color: "hsl(" + hue + " 62% 50%)"}} size={15} aria-hidden="true" className={pulsedPeer === device.id ? "pulse" : undefined} />
                 <strong>{device.name}</strong><span className="peer-count">{count}</span>
               </button>
             </li>

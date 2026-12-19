@@ -1,14 +1,23 @@
 part of 'dashboard.dart';
 
-class _Segments extends StatelessWidget {
+class _Segments extends StatefulWidget {
   const _Segments(this.index, this.onChanged, {this.deviceCount});
   final int index;
   final int? deviceCount;
   final ValueChanged<int> onChanged;
 
   @override
+  State<_Segments> createState() => _SegmentsState();
+}
+
+class _SegmentsState extends State<_Segments> {
+  double? _drag;
+
+  @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final deviceCount = widget.deviceCount;
+    final position = _drag ?? widget.index.toDouble();
     final dock = deviceCount != null;
     final labels = dock
         ? ['Transfers', 'Devices ($deviceCount)', 'More']
@@ -17,17 +26,41 @@ class _Segments extends StatelessWidget {
       fit: StackFit.expand,
       children: [
         AnimatedAlign(
-          duration: motion(context, dock ? 240 : 220),
+          duration: _drag != null
+              ? Duration.zero
+              : motion(context, dock ? 240 : 210),
           curve: Curves.easeOutCubic,
-          alignment: Alignment(index - 1.0, 0),
+          alignment: Alignment(
+            (position - 1) *
+                (Directionality.of(context) == TextDirection.rtl ? -1 : 1),
+            0,
+          ),
           child: FractionallySizedBox(
             widthFactor: 1 / 3,
             heightFactor: 1,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                borderRadius: pill,
-                color: dock ? c.accent.withValues(alpha: .12) : c.accent,
-              ),
+            child: Align(
+              alignment: dock
+                  ? const Alignment(0, -.62)
+                  : Alignment.bottomCenter,
+              child: dock
+                  ? Container(
+                      width: 54,
+                      height: 30,
+                      decoration: BoxDecoration(
+                        color: c.accent.withValues(alpha: c.dark ? .18 : .11),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    )
+                  : FractionallySizedBox(
+                      widthFactor: .68,
+                      child: Container(
+                        height: 3,
+                        decoration: BoxDecoration(
+                          color: c.accent,
+                          borderRadius: pill,
+                        ),
+                      ),
+                    ),
             ),
           ),
         ),
@@ -38,16 +71,14 @@ class _Segments extends StatelessWidget {
               Expanded(
                 child: Builder(
                   builder: (context) {
-                    final active = index == i;
-                    final color = active
-                        ? (dock ? c.accent : Colors.white)
-                        : c.muted;
+                    final active = position.round() == i;
+                    final color = active ? c.accent : c.muted;
                     return Semantics(
                       button: true,
-                      selected: active,
+                      selected: widget.index == i,
                       child: InkWell(
                         borderRadius: pill,
-                        onTap: () => onChanged(i),
+                        onTap: () => widget.onChanged(i),
                         child: Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 4),
                           child: Center(
@@ -58,23 +89,33 @@ class _Segments extends StatelessWidget {
                                 spacing: 2,
                                 children: [
                                   if (dock)
-                                    AnimatedScale(
-                                      scale: active ? 1 : .92,
-                                      duration: motion(context, 180),
-                                      child: Icon(
-                                        [
-                                          Icons.near_me_rounded,
-                                          Icons.devices_rounded,
-                                          Icons.menu_rounded,
-                                        ][i],
-                                        color: color,
-                                        size: 20,
+                                    SizedBox(
+                                      height: 30,
+                                      child: AnimatedScale(
+                                        scale: active ? 1 : .92,
+                                        curve: active
+                                            ? Curves.easeOutBack
+                                            : Curves.easeOutCubic,
+                                        duration: motion(context, 230),
+                                        child: Icon(
+                                          [
+                                            active
+                                                ? Icons.folder_rounded
+                                                : Icons.folder_outlined,
+                                            Icons.devices_rounded,
+                                            active
+                                                ? Icons.tune_rounded
+                                                : Icons.tune_outlined,
+                                          ][i],
+                                          color: color,
+                                          size: 22,
+                                        ),
                                       ),
                                     ),
                                   Text(
                                     label,
                                     style: c.text(
-                                      dock ? 11 : 13,
+                                      dock ? 11.5 : 14,
                                       color: color,
                                       weight: dock && !active
                                           ? FontWeight.w500
@@ -97,56 +138,58 @@ class _Segments extends StatelessWidget {
     );
     if (!dock) {
       return Container(
-        height: 36,
-        padding: const EdgeInsets.all(3),
+        height: 42,
         decoration: BoxDecoration(
-          color: c.subtle,
-          borderRadius: pill,
-          border: Border.all(color: c.border),
+          border: Border(bottom: BorderSide(color: c.border)),
         ),
         child: strip,
       );
     }
-    return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 380),
-        child: DecoratedBox(
+    return ClipRect(
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+        child: Container(
+          height: 62,
           decoration: BoxDecoration(
-            borderRadius: pill,
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: .14),
-                blurRadius: 28,
-                offset: const Offset(0, 10),
-              ),
-              BoxShadow(
-                color: Colors.black.withValues(alpha: .05),
-                blurRadius: 6,
-                offset: const Offset(0, 2),
-              ),
-            ],
+            color: c.app.withValues(alpha: .94),
+            border: Border(top: BorderSide(color: c.border)),
           ),
-          child: ClipRRect(
-            borderRadius: pill,
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
-              child: SizedBox(
-                height: 62,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: c.app.withValues(alpha: .78),
-                    borderRadius: pill,
-                    border: Border.all(
-                      color: Colors.white.withValues(alpha: c.dark ? 0.12 : .9),
-                    ),
-                  ),
-                  child: Material(
-                    type: MaterialType.transparency,
-                    child: Padding(
-                      padding: const EdgeInsets.all(5),
+          child: Material(
+            type: MaterialType.transparency,
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 540),
+                child: LayoutBuilder(
+                  builder: (context, bounds) {
+                    void track(Offset point) {
+                      final x = Directionality.of(context) == TextDirection.rtl
+                          ? bounds.maxWidth - point.dx
+                          : point.dx;
+                      setState(
+                        () => _drag = (x * 3 / bounds.maxWidth - .5).clamp(
+                          0.0,
+                          2.0,
+                        ),
+                      );
+                    }
+
+                    return GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      excludeFromSemantics: true,
+                      onHorizontalDragStart: (event) =>
+                          track(event.localPosition),
+                      onHorizontalDragUpdate: (event) =>
+                          track(event.localPosition),
+                      onHorizontalDragCancel: () =>
+                          setState(() => _drag = null),
+                      onHorizontalDragEnd: (_) {
+                        final target = _drag?.round() ?? widget.index;
+                        setState(() => _drag = null);
+                        widget.onChanged(target);
+                      },
                       child: strip,
-                    ),
-                  ),
+                    );
+                  },
                 ),
               ),
             ),
@@ -337,7 +380,7 @@ class _Actions extends StatelessWidget {
               ],
             ),
             child: Material(
-              color: send == null ? c.subtle : c.accent,
+              color: send == null ? c.subtle : cobalt,
               borderRadius: pill,
               child: InkWell(
                 borderRadius: pill,

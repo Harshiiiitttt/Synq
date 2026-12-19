@@ -22,6 +22,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.requests import ClientDisconnect
 
 from .discovery import LanDiscovery, current_platform
+from .telemetry import TelemetryClient, size_bucket
 from .trust import TrustStore
 
 COOKIE_AGE = 8 * 60 * 60
@@ -159,6 +160,7 @@ class Session:
     upload_count: int = 0
     trust_store: TrustStore | None = None
     discovery: LanDiscovery | None = None
+    telemetry: TelemetryClient | None = None
 
     @property
     def host_id(self) -> str:
@@ -334,6 +336,7 @@ def create_app(session: Session, web: Path | None = None) -> FastAPI:
 
     @app.post("/api/pair")
     async def pair(body: PairingRequest, request: Request, response: Response):
+        pair_start = time.monotonic()
         if not body.code.isascii():
             raise HTTPException(401, "This pairing link is invalid or expired.")
         now = time.monotonic()
@@ -341,6 +344,7 @@ def create_app(session: Session, web: Path | None = None) -> FastAPI:
             token: entry for token, entry in session.members.items() if entry.expires_at > now
         }
         current_token = request.cookies.get(session.cookie, "")
+        pair_method = "pin" if re.fullmatch(r"\d{6}", body.code) else "qr"
         if secrets.compare_digest(body.code, session.host_key):
             role = "host"
         else:
@@ -356,6 +360,21 @@ def create_app(session: Session, web: Path | None = None) -> FastAPI:
             if not pin_match and not host_invite and inviter is None:
                 if session.pin_attempts > 0 and re.fullmatch(r"\d{6}", body.code):
                     session.pin_attempts -= 1
+                if session.telemetry is not None:
+                    reason = (
+                        "rate_limited"
+                        if re.fullmatch(r"\d{6}", body.code) and session.pin_attempts <= 0
+                        else "expired_pin"
+                    )
+                    session.telemetry.record(
+                        "pair_result",
+                        {
+                            "method": pair_method,
+                            "success": False,
+                            "failure_reason": reason,
+                            "duration_ms": int((time.monotonic() - pair_start) * 1000),
+                        },
+                    )
                 raise HTTPException(401, "This pairing code or link is invalid or expired.")
             role = "guest"
             current_member = session.members.get(current_token)
@@ -380,6 +399,15 @@ def create_app(session: Session, web: Path | None = None) -> FastAPI:
             response,
             preferred_device_id=body.deviceId if role == "guest" else None,
         )
+        if role == "guest" and session.telemetry is not None:
+            session.telemetry.record(
+                "pair_result",
+                {
+                    "method": pair_method,
+                    "success": True,
+                    "duration_ms": int((time.monotonic() - pair_start) * 1000),
+                },
+            )
         result = session_status(credential)
         if role == "guest" and body.trust and session.trust_store is not None:
             trust_token = session.trust_store.issue(credential.device_id, credential.name)
@@ -393,6 +421,7 @@ def create_app(session: Session, web: Path | None = None) -> FastAPI:
 
     @app.post("/api/pair/trusted")
     async def pair_trusted(body: TrustedPairingRequest, request: Request, response: Response):
+        pair_start = time.monotonic()
         if session.trust_store is None:
             raise HTTPException(401, "Trusted device reconnection is not enabled.")
         now = time.monotonic()
@@ -412,6 +441,16 @@ def create_app(session: Session, web: Path | None = None) -> FastAPI:
             requested or None,
         )
         if verified is None:
+            if session.telemetry is not None:
+                session.telemetry.record(
+                    "pair_result",
+                    {
+                        "method": "trusted",
+                        "success": False,
+                        "failure_reason": "invalid_token",
+                        "duration_ms": int((time.monotonic() - pair_start) * 1000),
+                    },
+                )
             raise HTTPException(401, "This device is no longer trusted. Pair again.")
         session.guest_joins += 1
         credential = _create_member(
@@ -423,6 +462,15 @@ def create_app(session: Session, web: Path | None = None) -> FastAPI:
         )
         if credential.name != verified["name"]:
             session.trust_store.rename(credential.device_id, credential.name)
+        if session.telemetry is not None:
+            session.telemetry.record(
+                "pair_result",
+                {
+                    "method": "trusted",
+                    "success": True,
+                    "duration_ms": int((time.monotonic() - pair_start) * 1000),
+                },
+            )
         return session_status(credential)
 
     @app.get("/api/trusted")
@@ -669,6 +717,19 @@ def create_app(session: Session, web: Path | None = None) -> FastAPI:
                             raise HTTPException(413, "Chunk exceeds its allowed size.")
                         data.extend(part)
             except (TimeoutError, ClientDisconnect):
+                if session.telemetry is not None:
+                    session.telemetry.record(
+                        "transfer_failed",
+                        {
+                            "direction": "receive",
+                            "size_bucket": size_bucket(transfer.manifest.size),
+                            "mode": transfer.stats.mode or "adaptive",
+                            "chunks": transfer.stats.chunks,
+                            "resumes": transfer.stats.resumes,
+                            "duration_ms": int(transfer.stats.active_seconds * 1000),
+                            "error_code": "network_drop",
+                        },
+                    )
                 raise HTTPException(408, "Chunk interrupted. Resume from the last verified offset.")
             try:
                 await anyio.to_thread.run_sync(
@@ -676,6 +737,19 @@ def create_app(session: Session, web: Path | None = None) -> FastAPI:
                     data, checksum, transfer.manifest.size,
                 )
             except OSError:
+                if session.telemetry is not None:
+                    session.telemetry.record(
+                        "transfer_failed",
+                        {
+                            "direction": "receive",
+                            "size_bucket": size_bucket(transfer.manifest.size),
+                            "mode": transfer.stats.mode or "adaptive",
+                            "chunks": transfer.stats.chunks,
+                            "resumes": transfer.stats.resumes,
+                            "duration_ms": int(transfer.stats.active_seconds * 1000),
+                            "error_code": "storage_error",
+                        },
+                    )
                 raise HTTPException(507, "The host could not save the chunk.")
             transfer.offset += len(data)
             transfer.stats.acknowledge(len(data))
@@ -693,10 +767,36 @@ def create_app(session: Session, web: Path | None = None) -> FastAPI:
             try:
                 digest = await anyio.to_thread.run_sync(file_digest, partial)
                 if digest != transfer.manifest.sha256:
+                    if session.telemetry is not None:
+                        session.telemetry.record(
+                            "transfer_failed",
+                            {
+                                "direction": "receive",
+                                "size_bucket": size_bucket(transfer.manifest.size),
+                                "mode": transfer.stats.mode or "adaptive",
+                                "chunks": transfer.stats.chunks,
+                                "resumes": transfer.stats.resumes,
+                                "duration_ms": int(transfer.stats.active_seconds * 1000),
+                                "error_code": "checksum_mismatch",
+                            },
+                        )
                     raise HTTPException(422, "File verification failed. Cancel and send the file again.")
                 require_recipient(credential)
                 partial.replace(session.directory / transfer_id)
             except OSError:
+                if session.telemetry is not None:
+                    session.telemetry.record(
+                        "transfer_failed",
+                        {
+                            "direction": "receive",
+                            "size_bucket": size_bucket(transfer.manifest.size),
+                            "mode": transfer.stats.mode or "adaptive",
+                            "chunks": transfer.stats.chunks,
+                            "resumes": transfer.stats.resumes,
+                            "duration_ms": int(transfer.stats.active_seconds * 1000),
+                            "error_code": "storage_error",
+                        },
+                    )
                 raise HTTPException(507, "The host could not finalize the transfer.")
             file = SharedFile(
                 transfer_id, transfer.manifest.name, transfer.offset, digest, credential.device_id, transfer.stats
@@ -705,6 +805,25 @@ def create_app(session: Session, web: Path | None = None) -> FastAPI:
             session.committed_bytes += transfer.offset
             session.reserved_bytes -= transfer.manifest.size
             del session.transfers[transfer_id]
+            if session.telemetry is not None:
+                active_s = max(transfer.stats.active_seconds, 0.001)
+                avg_mbps = round((transfer.offset * 8) / (active_s * 1_000_000), 2)
+                peak_bps = max(transfer.stats.samples, default=0.0)
+                peak_mbps = round((peak_bps * 8) / 1_000_000, 2)
+                session.telemetry.record(
+                    "transfer_completed",
+                    {
+                        "direction": "receive",
+                        "size_bucket": size_bucket(transfer.offset),
+                        "mode": transfer.stats.mode or "adaptive",
+                        "avg_mbps": avg_mbps,
+                        "peak_mbps": peak_mbps,
+                        "chunks": transfer.stats.chunks,
+                        "last_chunk_kb": int(round(transfer.stats.last_chunk_bytes / 1024)),
+                        "resumes": transfer.stats.resumes,
+                        "duration_ms": int(transfer.stats.active_seconds * 1000),
+                    },
+                )
             return file.metadata()
 
     @app.delete("/api/transfers/{transfer_id}", status_code=204)
@@ -721,6 +840,19 @@ def create_app(session: Session, web: Path | None = None) -> FastAPI:
                 (session.directory / f"{transfer_id}.partial").unlink(missing_ok=True)
                 session.reserved_bytes -= transfer.manifest.size
                 del session.transfers[transfer_id]
+                if session.telemetry is not None:
+                    session.telemetry.record(
+                        "transfer_failed",
+                        {
+                            "direction": "receive",
+                            "size_bucket": size_bucket(transfer.manifest.size),
+                            "mode": transfer.stats.mode or "adaptive",
+                            "chunks": transfer.stats.chunks,
+                            "resumes": transfer.stats.resumes,
+                            "duration_ms": int(transfer.stats.active_seconds * 1000),
+                            "error_code": "cancelled",
+                        },
+                    )
             elif transfer_id in session.files:
                 raise HTTPException(409, "The file was already sent.")
 

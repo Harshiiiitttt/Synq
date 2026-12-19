@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { LoaderCircle } from "lucide-react";
 
 const MiB = 1024 ** 2;
-type Props = { name: string; size: number; local?: File; url?: string };
+type Props = { name: string; size: number; local?: File; url?: string; fallback?: React.ReactNode };
 
 function previewKind(name: string) {
   if (/\.(mp4|m4v|mov|mkv|webm|avi|ogv|3gp)$/i.test(name)) return "Video frame";
@@ -42,7 +42,7 @@ function videoFrame(src: string, canvas: HTMLCanvasElement, signal: AbortSignal)
   });
 }
 
-export function FilePreview({ name, size, local, url }: Props) {
+export function FilePreview({ name, size, local, url, fallback }: Props) {
   const kind = previewKind(name);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [result, setResult] = useState<{ image?: string; text?: string; error?: string }>();
@@ -102,7 +102,7 @@ export function FilePreview({ name, size, local, url }: Props) {
   }, [kind, local, name, size, url]);
 
   if (!kind) return null;
-  if (result?.error) return <p role="status">{result.error}</p>;
+  if (result?.error) return fallback ?? <p role="status">{result.error}</p>;
   return <figure className="file-preview" aria-label={kind}>
     {!result && <LoaderCircle aria-label="Loading preview" className="spinner" />}
     {result?.image && <img src={result.image} alt={name} onError={() => setResult({ error: "Unsupported or unreadable image." })} />}

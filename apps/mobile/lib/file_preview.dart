@@ -124,7 +124,9 @@ class FilePreviews {
     File Function(String)? local,
     PeerClient? peer,
   ) {
-    if (_kind(file['name']) != 'image') return null;
+    if (!const {'image', 'pdf', 'video'}.contains(_kind(file['name']))) {
+      return null;
+    }
     return build(file, local, peer, thumbnail: true);
   }
 

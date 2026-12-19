@@ -124,7 +124,7 @@ kbd:first-child { margin-left: 10px; }
 .device-list .row { padding-inline: 5px; }
 .connections > p { margin-bottom: 17px; }
 .devices > p { margin-block: 14px; overflow-wrap: anywhere; }
-.devices .ui-button { width: 100%; }
+.devices > .ui-button { width: 100%; }
 .transfers { display: flex; flex-direction: column; flex: 1; padding-top: 0; }
 .transfer-header { justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .transfer-header h2 { font-size: clamp(1.5rem, 1.6vw, 1.875rem); }

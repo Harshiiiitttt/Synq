@@ -540,8 +540,9 @@ class PhoneHost {
         if (guest.invite == null || guest.inviteUntil <= _now) {
           throw _Problem(404, 'Create a new invitation.');
         }
+        final fpQuery = fingerprint.isNotEmpty ? '&fp=$fingerprint' : '';
         return {
-          'url': '$origin/?pair=${guest.invite}',
+          'url': '$origin/?pair=${guest.invite}$fpQuery',
           'revision': _revision,
           'expiresIn': ((guest.inviteUntil - _now) / 1000).ceil(),
         };

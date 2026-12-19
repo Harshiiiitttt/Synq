@@ -123,6 +123,7 @@ class PeerClient {
     String qrRaw, {
     TrustStore? trustStore,
     String? deviceName,
+    String? fallbackFingerprint,
   }) async {
     final parsed = ParsedPairingLink.parse(qrRaw);
     if (parsed == null || parsed.code == null) {
@@ -133,7 +134,7 @@ class PeerClient {
     return pairWithCode(
       origin: parsed.origin,
       code: parsed.code!,
-      fingerprint: parsed.fingerprint,
+      fingerprint: parsed.fingerprint ?? fallbackFingerprint,
       trustStore: trustStore,
       deviceName: deviceName,
     );
@@ -377,7 +378,9 @@ class PeerClient {
         req.contentLength = chunk.length;
         req.add(chunk);
         final resp = await req.close().timeout(const Duration(seconds: 60));
-        final rawBody = await resp.fold<List<int>>([], (a, b) => a..addAll(b));
+        final rawBody = await resp
+            .timeout(const Duration(seconds: 15))
+            .fold<List<int>>([], (a, b) => a..addAll(b));
         timer.stop();
         if (resp.statusCode < 200 || resp.statusCode >= 300) {
           throw PeerClientException(
@@ -438,7 +441,9 @@ class PeerClient {
       throw PeerClientException('Preview unavailable.');
     }
     if (resp.statusCode != 200) {
-      final raw = await resp.fold<List<int>>([], (a, b) => a..addAll(b));
+      final raw = await resp
+          .timeout(const Duration(seconds: 15))
+          .fold<List<int>>([], (a, b) => a..addAll(b));
       throw PeerClientException(
         _extractError(raw, 'Could not download file.'),
         statusCode: resp.statusCode,
@@ -502,7 +507,9 @@ class PeerClient {
       req.add(bytes);
     }
     final resp = await req.close().timeout(const Duration(seconds: 15));
-    final raw = await resp.fold<List<int>>([], (a, b) => a..addAll(b));
+    final raw = await resp
+        .timeout(const Duration(seconds: 15))
+        .fold<List<int>>([], (a, b) => a..addAll(b));
     if (resp.statusCode < 200 || resp.statusCode >= 300) {
       throw PeerClientException(
         _extractError(raw, 'Could not complete request.'),
@@ -536,7 +543,9 @@ class PeerClient {
     }
     if (cookie != null) req.headers.set('Cookie', cookie);
     final resp = await req.close().timeout(const Duration(seconds: 15));
-    final raw = await resp.fold<List<int>>([], (a, b) => a..addAll(b));
+    final raw = await resp
+        .timeout(const Duration(seconds: 15))
+        .fold<List<int>>([], (a, b) => a..addAll(b));
     if (resp.statusCode < 200 || resp.statusCode >= 300) {
       throw PeerClientException(
         _extractError(raw, 'Could not complete request.'),

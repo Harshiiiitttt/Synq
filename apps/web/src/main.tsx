@@ -14,6 +14,7 @@ import { Transfers } from "./components/transfers";
 import { SmartTransfer } from "./components/smart-transfer";
 import { useTransferQueue } from "./use-transfer-queue";
 import { useSession } from "./use-session";
+import { flushTelemetry, sanitizeErrorText, trackEvent } from "./telemetry";
 import { Commands, launchPlane, useAppearance } from "./components/workspace-tools";
 import "./styles.css";
 import "./workspace.css";
@@ -85,6 +86,36 @@ function App() {
     const timer = window.setTimeout(() => setPulsedPeer(undefined), 700);
     return () => window.clearTimeout(timer);
   }, [files, devices]);
+
+  useEffect(() => {
+    trackEvent("app_started");
+    const onError = (e: ErrorEvent) => {
+      trackEvent("app_error", {
+        component: "web_session",
+        error_type: e.error?.name || "Error",
+        message: sanitizeErrorText(e.message || "Unhandled error"),
+      });
+    };
+    const onRejection = (e: PromiseRejectionEvent) => {
+      const reason = e.reason instanceof Error ? e.reason.message : String(e.reason ?? "Unhandled rejection");
+      trackEvent("app_error", {
+        component: "web_session",
+        error_type: e.reason instanceof Error ? e.reason.name : "PromiseRejection",
+        message: sanitizeErrorText(reason),
+      });
+    };
+    const onHide = () => {
+      if (document.visibilityState === "hidden") flushTelemetry(true);
+    };
+    window.addEventListener("error", onError);
+    window.addEventListener("unhandledrejection", onRejection);
+    document.addEventListener("visibilitychange", onHide);
+    return () => {
+      window.removeEventListener("error", onError);
+      window.removeEventListener("unhandledrejection", onRejection);
+      document.removeEventListener("visibilitychange", onHide);
+    };
+  }, []);
 
   useEffect(() => {
     if (count && panel === "prompt") setPanel(pending.length ? "confirm" : null);
@@ -285,9 +316,6 @@ function App() {
                   <SmartTransfer key={selectedId} docked={wideDesktop}
                     file={selectedFile} item={selectedItem}
                     local={selectedId ? queue.localFile(selectedId) : undefined}
-                    onPause={queue.pause}
-                    onResume={queue.resume}
-                    onCancel={id => void queue.cancel(id)}
                     close={() => setSelectedId(undefined)} />
                 )}
                 heading={handoff && <Handoff key={handoff.id} item={handoff} />}
@@ -328,6 +356,10 @@ function App() {
                 ["Settings", () => setPanel("settings")],
                 [dark ? "Light mode" : "Dark mode", () => { toggle(); closePanel(); }],
                 ["How to share", () => setPanel("help")],
+                ...files.map((file): [string, () => void, string] => [
+                  file.name, () => { closePanel(); setSelectedId(file.id); },
+                  file.isOwn ? "Sent" : file.sender || "Received",
+                ]),
               ]}
             />
           )}
@@ -345,7 +377,7 @@ function App() {
                   return (
                     <li key={index}>
                       <span>{index + 1}</span>
-                      <strong dir="auto">{file.name}</strong>
+                      <strong dir="auto" title={file.name}>{file.name}</strong>
                       {pending.length > 1 && (
                         <>
                           <Button variant="ghost" size="icon" aria-label={"Move " + file.name + " up"} disabled={index === 0} onClick={() => move(-1)}>

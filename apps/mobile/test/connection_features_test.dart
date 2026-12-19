@@ -166,4 +166,48 @@ void main() {
     expect(discovery.peers.first.origin, 'http://192.168.1.10:54321');
     expect(received.length, 1);
   });
+
+  test('idle phones discover each other and invitations target one peer', () {
+    final invited = <DiscoveredPeer>[];
+    final first = LanDiscovery(selfId: 'phone-one', onInvitation: invited.add);
+    final second = LanDiscovery(selfId: 'phone-two');
+    final third = LanDiscovery(selfId: 'phone-three');
+    addTearDown(first.stop);
+    addTearDown(second.stop);
+    addTearDown(third.stop);
+    first.setAdvertising(origin: null, name: 'Phone One');
+    second.setAdvertising(origin: null, name: 'Phone Two');
+    first.ingest(
+      second.buildPayload(),
+      address: InternetAddress('192.168.1.2'),
+    );
+    second.ingest(first.buildPayload());
+    expect(first.peers.single.name, 'Phone Two');
+    expect(first.peers.single.address?.address, '192.168.1.2');
+    expect(second.peers.single.name, 'Phone One');
+    expect(first.peers.single.isHosting, isFalse);
+    expect(first.peersJson, isEmpty);
+
+    second.setAdvertising(
+      origin: 'https://192.168.1.2:40000',
+      name: 'Phone Two',
+    );
+    final invitation =
+        jsonDecode(utf8.decode(second.buildPayload())) as Map<String, dynamic>;
+    invitation['kind'] = 'invite';
+    invitation['target'] = first.selfId;
+    final packet = utf8.encode(jsonEncode(invitation));
+    first.ingest(packet);
+    first.ingest(packet);
+    third.ingest(packet);
+    expect(invited, hasLength(1));
+    expect(invited.single.isHosting, isTrue);
+    expect(first.peersJson.single['origin'], 'https://192.168.1.2:40000');
+    expect(third.peers, isEmpty);
+
+    second.setAdvertising(origin: null, name: 'Phone Two');
+    first.ingest(second.buildPayload());
+    expect(first.peers.single.isHosting, isFalse);
+    expect(first.peersJson, isEmpty);
+  });
 }
